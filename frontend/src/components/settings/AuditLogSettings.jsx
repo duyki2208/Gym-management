@@ -162,7 +162,7 @@ const AuditLogSettings = () => {
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-background-light/70 dark:bg-background-dark/70 text-text-muted-light dark:text-text-muted-dark border-b border-border-light dark:border-border-dark font-bold">
+                  <thead className="app-table-header bg-background-light/70 dark:bg-background-dark/70 text-text-muted-light dark:text-text-muted-dark border-b border-border-light dark:border-border-dark font-bold">
                     <tr>
                       <th className="p-3.5 w-44">Thời gian</th>
                       <th className="p-3.5 w-48">Nhân viên</th>

@@ -1,4 +1,5 @@
 import api from "./api";
+import { readAllPages } from "./paginatedList";
 
 const ensureArray = (data) => {
   if (Array.isArray(data)) return data;
@@ -120,9 +121,9 @@ export const customerService = {
     return true;
   },
 
-  getDashboardStats: async () => {
+  getDashboardStats: async (params = {}) => {
     try {
-      const response = await api.get('/dashboard');
+      const response = await api.get('/dashboard', { params });
       return response.data;
     } catch (error) {
       console.error(error);
@@ -164,17 +165,13 @@ export const customerService = {
 };
 
 export const checkInService = {
-  getAll: async (params = {}) => {
-    try {
-      const response = await api.get('/checkins', { params });
-      // Hỗ trợ response format cũ và mới có pagination
-      const data = response.data;
-      if (data?.success && data?.data?.checkins) return data.data.checkins;
-      return ensureArray(data);
-    } catch {
-      return [];
-    }
-  },
+  getTrainers: async () => (await api.get('/checkins/trainers')).data.trainers,
+  getAll: async (params = {}) => readAllPages(async (page, limit) => {
+    const response = await api.get('/checkins', { params: { ...params, page, limit } });
+    const result = response.data;
+    if (Array.isArray(result)) return { items: result, totalPages: 1 };
+    return { items: result?.data?.checkins, totalPages: result?.data?.totalPages === 0 ? 1 : result?.data?.totalPages };
+  }),
   // Lấy danh sách khách cho trang Check-in — KHÔNG có faceDescriptor
   getCheckInList: async (params = {}) => {
     try {

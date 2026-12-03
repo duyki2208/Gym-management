@@ -275,7 +275,7 @@ const PTSessionReportModal = ({ isOpen, onClose }) => {
           {/* Table of Workout Sessions */}
           <div className="border border-border-light dark:border-border-dark rounded-xl overflow-hidden shadow-sm">
             <table className="w-full text-left text-xs">
-              <thead className="bg-gray-200/80 dark:bg-gray-800 text-black dark:text-white uppercase font-bold border-b border-gray-300 dark:border-gray-700">
+              <thead className="app-table-header bg-gray-200/80 dark:bg-gray-800 text-black dark:text-white uppercase font-bold border-b border-gray-300 dark:border-gray-700">
                 <tr>
                   <th className="p-3 text-center w-12">STT</th>
                   <th className="p-3">NGÀY & GIỜ</th>

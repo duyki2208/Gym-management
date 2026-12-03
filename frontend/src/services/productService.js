@@ -23,8 +23,8 @@ export const productService = {
 };
 
 export const inventoryService = {
-  importGoods: async (data) => {
-    const res = await api.post('/inventory/import', data);
+  importGoods: async (data, operationKey) => {
+    const res = await api.post('/inventory/import', data, { headers: operationKey ? { "Idempotency-Key": operationKey } : {} });
     return res.data;
   },
   getImports: async () => {

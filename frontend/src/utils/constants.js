@@ -15,5 +15,8 @@ export const CUSTOMER_STATUS = {
 
 export const ROLES = {
   ADMIN: "admin",
-  STAFF: "staff"
+  ACCOUNTANT: "accountant",
+  MANAGER: "manager",
+  SM: "sm", PM: "pm", OM: "om",
+  SALE: "sale", PT: "pt", RECEPTION: "reception"
 };

@@ -44,6 +44,8 @@ const getCommissions = (type, successMessage) => async (req, res) => {
   try {
     const models = getCommissionModels(req);
     const scope = await loadReadScope(req);
+    const visibleTypes = resolveVisibleCommissionTypes({ role: req.user.role, canReadAll: scope.canReadAll });
+    if (!visibleTypes.includes(type)) return res.status(403).json({ success: false, message: 'Không được xem hoa hồng bộ phận khác.' });
     const data = await listCommissions({
       Commission: models.Commission,
       type,
@@ -64,6 +66,9 @@ const getCommissionSummary = async (req, res) => {
   try {
     const models = getCommissionModels(req);
     const data = await loadCommissionSummary({ ...models, filters: req.query });
+    const types = resolveVisibleCommissionTypes({ role: req.user.role, canReadAll: true });
+    for (const type of ['pt', 'sale']) if (!types.includes(type)) delete data[type];
+    data.grandTotal = Number(data.pt?.totalAmount || 0) + Number(data.sale?.totalAmount || 0);
     return res.json({
       success: true,
       data,

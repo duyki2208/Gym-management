@@ -164,6 +164,7 @@ const upgradeContract = async ({ models, packageId, data, actorId }) => {
           {
             customer: oldPackage.customer,
             package: newPkgInfo._id,
+            packageKind: newPkgInfo.type,
             packageName: newPkgInfo.name,
             startDate: oldPackage.startDate,
             endDate,
@@ -390,6 +391,7 @@ const transferContract = async ({ models, packageId, data, actorId, audit }) => 
           {
             customer: targetCustomer._id,
             package: originalPkg.package,
+            packageKind: originalPkg.packageKind,
             packageName: originalPkg.packageName,
             startDate: originalPkg.startDate,
             endDate: originalPkg.endDate,

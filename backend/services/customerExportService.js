@@ -48,7 +48,8 @@ const buildExportQuery = async ({ Customer, filters, now = new Date() }) => {
         status: "active",
       });
     }
-    if (filters.paymentStatus && filters.paymentStatus !== "all") andConditions.push({ paymentStatus: filters.paymentStatus });
+    if (filters.paymentStatus && filters.paymentStatus !== "all") andConditions.push({ paymentStatus: filters.paymentStatus === "attention" ? { $in: ["deposit", "unpaid"] } : filters.paymentStatus });
+    if (filters.paymentStatus === "attention") andConditions.push({ status: { $in: ["active", "pending"] } });
     if (filters.hasNoPT === "true" || filters.hasNoPT === true) {
       andConditions.push({ $or: [{ trainer: null }, { trainer: { $exists: false } }] });
     }

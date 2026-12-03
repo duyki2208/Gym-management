@@ -320,7 +320,7 @@ Ban Quản Lý Chi Nhánh`
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
-              <thead>
+              <thead className="app-table-header">
                 <tr className="border-b border-border-light dark:border-border-dark bg-background-light/50 dark:bg-background-dark/50 text-text-muted-light dark:text-text-muted-dark text-xs tracking-wide font-semibold">
                   <th className="py-3.5 px-4">Sự kiện & Lý do</th>
                   <th className="py-3.5 px-4">Thời gian đóng cửa</th>
@@ -588,7 +588,7 @@ Ban Quản Lý Chi Nhánh`
                     {previewData.samplePreview?.length > 0 && (
                       <div className="max-h-36 overflow-y-auto border border-border-light dark:border-border-dark rounded-lg">
                         <table className="w-full text-xs text-left">
-                          <thead className="bg-gray-100 dark:bg-gray-800 text-text-muted-light dark:text-text-muted-dark sticky top-0">
+                          <thead className="app-table-header bg-gray-100 dark:bg-gray-800 text-text-muted-light dark:text-text-muted-dark sticky top-0">
                             <tr>
                               <th className="p-2">Hội viên</th>
                               <th className="p-2">Gói tập</th>
@@ -871,7 +871,7 @@ Ban Quản Lý Chi Nhánh`
               ) : (
                 <div className="border border-border-light dark:border-border-dark rounded-xl overflow-hidden">
                   <table className="w-full text-xs text-left">
-                    <thead className="bg-background-light/80 dark:bg-background-dark/80 text-text-muted-light dark:text-text-muted-dark border-b border-border-light dark:border-border-dark">
+                    <thead className="app-table-header bg-background-light/80 dark:bg-background-dark/80 text-text-muted-light dark:text-text-muted-dark border-b border-border-light dark:border-border-dark">
                       <tr>
                         <th className="p-3">Hội viên</th>
                         <th className="p-3">Số điện thoại / Email</th>

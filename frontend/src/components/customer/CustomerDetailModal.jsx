@@ -95,13 +95,13 @@ const CustomerDetailModal = ({ customer, packages = [], onClose, onUpdate }) => 
   useEffect(() => {
     const fetchHistory = async () => {
       if (!customer?._id) return;
+      const memberId = String(customer.customerId?._id || customer.customerId || customer._id);
       try {
         setLoading(true);
-        // Note: Currently fetching all check-ins and filtering client-side.
-        // Optimization: Should implement getCheckInsByCustomerId API in backend.
-        const allCheckIns = await checkInService.getAll();
+        setHistory([]);
+        const allCheckIns = await checkInService.getAll({ customerId: memberId });
         const customerHistory = (Array.isArray(allCheckIns) ? allCheckIns : [])
-          .filter(c => c.customerId === customer._id)
+          .filter(c => String(c.customerId?._id || c.customerId) === memberId)
           .sort((a, b) => new Date(b.time) - new Date(a.time));
         
         setHistory(customerHistory);
@@ -633,7 +633,7 @@ const CustomerDetailModal = ({ customer, packages = [], onClose, onUpdate }) => 
                         </div>
                         <div className="border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden flex-1 overflow-y-auto">
                             <table className="w-full text-left text-sm">
-                                <thead className="bg-gray-200/80 dark:bg-gray-800 text-black dark:text-white font-bold uppercase sticky top-0 font-display border-b border-gray-300 dark:border-gray-700">
+                                <thead className="app-table-header bg-gray-200/80 dark:bg-gray-800 text-black dark:text-white font-bold uppercase sticky top-0 font-display border-b border-gray-300 dark:border-gray-700">
                                     <tr>
                                         <th className="px-6 py-4">THỜI GIAN</th>
                                         <th className="px-6 py-4">NGÀY</th>
@@ -684,12 +684,12 @@ const CustomerDetailModal = ({ customer, packages = [], onClose, onUpdate }) => 
                  {activeTab === 'workout' && (
                      <div className="animate-fade-in-up flex flex-col gap-6 h-full">
                         {/* Summary & Action Area */}
-                        <div className="flex flex-col md:flex-row justify-between items-start md:items-center p-5 bg-blue-50/50 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/40 rounded-xl gap-4">
+                        <div className="flex flex-col md:flex-row justify-between items-start md:items-center p-5 bg-background-light dark:bg-surface-dark border border-border-light dark:border-border-dark rounded-xl gap-4">
                             <div>
-                                <h3 className="text-lg font-bold text-gray-900">Tiến độ Gói tập 1:1</h3>
-                                <p className="text-sm text-gray-500 mt-1">
-                                    Đã tập: <span className="font-bold text-gray-700">{workoutHistory.length} buổi</span> | 
-                                    Còn lại: <span className="font-bold text-blue-600 text-lg ml-1">{customer.remainingSessions || 0} buổi</span>
+                                <h3 className="text-lg font-bold text-text-light dark:text-text-dark">Tiến độ Gói tập 1:1</h3>
+                                <p className="text-sm text-text-muted-light dark:text-text-muted-dark mt-1">
+                                    Đã tập: <span className="font-semibold text-text-secondary-light dark:text-text-secondary-dark">{workoutHistory.length} buổi</span> |
+                                    Còn lại: <span className="font-semibold text-blue-600 dark:text-blue-400 text-lg ml-1">{customer.remainingSessions || 0} buổi</span>
                                 </p>
                             </div>
                             
@@ -740,7 +740,7 @@ const CustomerDetailModal = ({ customer, packages = [], onClose, onUpdate }) => 
                         {/* History Table */}
                         <div className="border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden flex-1 overflow-y-auto min-h-[300px]">
                             <table className="w-full text-left text-sm">
-                                <thead className="bg-gray-200/80 dark:bg-gray-800 text-black dark:text-white font-bold uppercase sticky top-0 font-display border-b border-gray-300 dark:border-gray-700">
+                                <thead className="app-table-header bg-gray-200/80 dark:bg-gray-800 text-black dark:text-white font-bold uppercase sticky top-0 font-display border-b border-gray-300 dark:border-gray-700">
                                     <tr>
                                         <th className="px-6 py-4">NGÀY TẬP</th>
                                         <th className="px-6 py-4">GIỜ</th>
@@ -806,7 +806,7 @@ const CustomerDetailModal = ({ customer, packages = [], onClose, onUpdate }) => 
                         </div>
                         <div className="w-full overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-xl custom-scrollbar">
                             <table className="w-full text-left text-sm">
-                                <thead className="bg-gray-200/80 dark:bg-gray-800 text-black dark:text-white font-bold uppercase sticky top-0 font-display border-b border-gray-300 dark:border-gray-700">
+                                <thead className="app-table-header bg-gray-200/80 dark:bg-gray-800 text-black dark:text-white font-bold uppercase sticky top-0 font-display border-b border-gray-300 dark:border-gray-700">
                                     <tr>
                                         <th className="px-4 py-3">MÃ HĐ</th>
                                         <th className="px-4 py-3">TÊN GÓI </th>
@@ -872,36 +872,32 @@ const CustomerDetailModal = ({ customer, packages = [], onClose, onUpdate }) => 
                  {/* TAB 5: FREEZE (BẢO LƯU GÓI TẬP) */}
                  {activeTab === 'freeze' && (
                      <div className="animate-fade-in-up h-full flex flex-col">
-                         <div className="flex justify-between items-center mb-4">
+                         <div className="flex flex-wrap justify-between items-start gap-4 mb-4">
                              <h3 className="text-lg font-bold">Quản lý Bảo lưu gói tập</h3>
                          </div>
-                         <div className="w-full overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-xl bg-gray-50 flex-1 p-4 space-y-4">
+                         <div className="w-full overflow-y-auto border border-border-light dark:border-border-dark rounded-xl bg-background-light dark:bg-background-dark flex-1 p-4 space-y-4">
                              {loadingPackages ? (
-                                 <div className="p-10 text-center text-gray-500">Đang tải thông tin...</div>
+                                 <div className="p-10 text-center text-text-muted-light dark:text-text-muted-dark">Đang tải thông tin...</div>
                              ) : customerPackages.length > 0 ? (
                                  customerPackages.map((pkg, idx) => (
-                                     <div key={idx} className="bg-white p-5 rounded-lg border border-gray-200 shadow-sm flex flex-col gap-4">
-                                         <div className="flex justify-between items-center">
+                                     <div key={idx} className="bg-surface-light dark:bg-surface-dark p-5 rounded-lg border border-border-light dark:border-border-dark flex flex-col gap-4">
+                                         <div className="flex flex-wrap justify-between items-start gap-4">
                                              <div>
-                                                 <h4 className="font-bold text-gray-800 text-lg">{pkg.packageType || pkg.packageName}</h4>
-                                                 <p className="text-sm text-gray-500 mt-1">Mã HĐ: {pkg.contractCode || "N/A"}</p>
-                                                 <p className="text-sm text-gray-500">Thời gian gói: {pkg.startDate ? format(new Date(pkg.startDate), "dd/MM/yyyy") : "-"} - {pkg.endDate ? format(new Date(pkg.endDate), "dd/MM/yyyy") : "-"}</p>
+                                                 <h4 className="font-bold text-text-light dark:text-text-dark text-lg">{pkg.packageType || pkg.packageName}</h4>
+                                                 <p className="text-sm text-text-muted-light dark:text-text-muted-dark mt-1">Mã HĐ: {pkg.contractCode || "N/A"}</p>
                                              </div>
-                                             <div className="flex flex-col items-end gap-2">
-                                                 {pkg.status === 'active' && (
-                                                     <span className="px-3 py-1 bg-green-100 text-green-800 rounded-full text-xs font-bold border border-green-200">Đang hoạt động</span>
-                                                 )}
+                                             <div className="flex flex-col items-start sm:items-end gap-3">
                                                  {pkg.status === 'frozen' && (
-                                                     <span className="px-3 py-1 bg-purple-100 text-purple-700 rounded-full text-xs font-bold border border-purple-200">Bảo lưu</span>
+                                                     <span className="px-3 py-1 bg-purple-100 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800 rounded-full text-xs font-bold border border-purple-200">Bảo lưu</span>
                                                  )}
                                                  {pkg.status === 'upgraded' && (
-                                                     <span className="px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-xs font-bold border border-blue-200">Đã nâng cấp</span>
+                                                     <span className="px-3 py-1 bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800 rounded-full text-xs font-bold border border-blue-200">Đã nâng cấp</span>
                                                  )}
                                                  {pkg.status === 'transferred' && (
-                                                     <span className="px-3 py-1 bg-amber-100 text-amber-800 rounded-full text-xs font-bold border border-amber-300">Đã chuyển nhượng</span>
+                                                     <span className="px-3 py-1 bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800 rounded-full text-xs font-bold border border-amber-300">Đã chuyển nhượng</span>
                                                  )}
                                                  
-                                                 {["admin", "manager", "reception", "sale", "staff"].includes(currentUser.role) && (
+                                                 {["admin", "manager", "reception", "sale"].includes(currentUser.role) && (
                                                      <div className="mt-2 flex flex-wrap gap-2 justify-end">
                                                          {pkg.status === 'transferred' && (
                                                              <span className="px-3 py-1.5 text-amber-800 bg-amber-100 border border-amber-300 rounded-lg text-xs font-bold">
@@ -960,16 +956,16 @@ const CustomerDetailModal = ({ customer, packages = [], onClose, onUpdate }) => 
                                          
                                          {/* Lịch sử bảo lưu */}
                                          {pkg.frozenPeriods && pkg.frozenPeriods.length > 0 && (
-                                             <div className="mt-2 border-t pt-4">
-                                                 <h5 className="text-sm font-bold text-gray-700 mb-2">Lịch sử các lần bảo lưu:</h5>
+                                             <div className="mt-2 border-t border-border-light dark:border-border-dark pt-4">
+                                                 <h5 className="text-sm font-bold text-text-secondary-light dark:text-text-secondary-dark mb-2">Lịch sử các lần bảo lưu:</h5>
                                                  <ul className="space-y-2">
                                                      {pkg.frozenPeriods.map((fp, i) => (
-                                                         <li key={i} className="text-sm flex gap-3 text-gray-600 bg-gray-50 p-2 rounded">
+                                                         <li key={i} className="text-sm flex gap-3 text-text-secondary-light dark:text-text-secondary-dark bg-background-light dark:bg-background-dark p-2 rounded">
                                                              <CalendarDays size={18} className="text-gray-400 flex-shrink-0 mt-0.5" />
                                                              <span>
-                                                                 Từ: <strong className="text-gray-800">{format(new Date(fp.startDate), "dd/MM/yyyy")}</strong>
+                                                                 Từ: <strong className="text-text-light dark:text-text-dark">{format(new Date(fp.startDate), "dd/MM/yyyy")}</strong>
                                                                  {fp.endDate ? (
-                                                                     <> đến <strong className="text-gray-800">{format(new Date(fp.endDate), "dd/MM/yyyy")}</strong></>
+                                                                     <> đến <strong className="text-text-light dark:text-text-dark">{format(new Date(fp.endDate), "dd/MM/yyyy")}</strong></>
                                                                  ) : " - Đang trong thời gian bảo lưu"}
                                                                  {fp.reason && <span className="italic"> (Lý do: {fp.reason})</span>}
                                                              </span>
@@ -998,7 +994,7 @@ const CustomerDetailModal = ({ customer, packages = [], onClose, onUpdate }) => 
                  <div className="bg-surface-light dark:bg-surface-dark rounded-xl border border-border-light dark:border-border-dark w-full max-w-md p-6 shadow-xl relative">
                      <button
                          onClick={() => setFreezeModalOpen(false)}
-                         className="absolute top-4 right-4 text-gray-500 hover:text-red-500 transition-colors"
+                         className="absolute top-4 right-4 text-text-muted-light dark:text-text-muted-dark hover:text-red-500 transition-colors"
                      >
                          <X size={20} />
                      </button>

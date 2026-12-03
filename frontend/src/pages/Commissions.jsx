@@ -93,7 +93,7 @@ const PTCommissionTable = ({ data, loading }) => {
           {/* Details table */}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-background-light dark:bg-background-dark border-b border-border-light dark:border-border-dark">
+              <thead className="app-table-header bg-background-light dark:bg-background-dark border-b border-border-light dark:border-border-dark">
                 <tr>
                   <th className="px-4 py-2.5 text-left text-xs font-bold text-text-light dark:text-text-dark uppercase">NGÀY</th>
                   <th className="px-4 py-2.5 text-left text-xs font-bold text-text-light dark:text-text-dark uppercase">KHÁCH HÀNG</th>
@@ -154,7 +154,7 @@ const SaleCommissionTable = ({ data, loading }) => {
           {/* Details table */}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-background-light dark:bg-background-dark border-b border-border-light dark:border-border-dark">
+              <thead className="app-table-header bg-background-light dark:bg-background-dark border-b border-border-light dark:border-border-dark">
                 <tr>
                   <th className="px-4 py-2.5 text-left text-xs font-bold text-text-light dark:text-text-dark uppercase">KHÁCH HÀNG</th>
                   <th className="px-4 py-2.5 text-left text-xs font-bold text-text-light dark:text-text-dark uppercase">GÓI TẬP</th>
@@ -195,14 +195,14 @@ const SaleCommissionTable = ({ data, loading }) => {
 
 // ── MAIN PAGE ────────────────────────────────────────────────────
 const Commissions = () => {
-  const { user } = useAuth();
-  const isAdminLike = ['admin', 'accountant'].includes(user?.role);
-  const isManager = ['admin', 'accountant', 'manager', 'sm', 'pm', 'om'].includes(user?.role);
+  const { user, hasPermission } = useAuth();
+  const isAdminLike = hasPermission('commission.manage');
+  const isManager = hasPermission('commission.read_all');
 
   const now = new Date();
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1);
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
-  const [activeTab, setActiveTab] = useState('summary'); // summary | pt | sale | periods
+  const [activeTab, setActiveTab] = useState(isManager ? 'summary' : ['pt', 'pm'].includes(user?.role) ? 'pt' : 'sale'); // summary | pt | sale | periods
 
   const [summary, setSummary] = useState(null);
   const [ptData, setPtData] = useState(null);
@@ -443,8 +443,8 @@ const Commissions = () => {
 
   const tabs = [
     { id: 'summary', label: 'Tổng hợp', visible: isManager },
-    { id: 'pt', label: 'Hoa hồng PT', visible: true },
-    { id: 'sale', label: 'Hoa hồng Sale', visible: true },
+    { id: 'pt', label: 'Hoa hồng PT', visible: isManager || ['pt', 'pm'].includes(user?.role) },
+    { id: 'sale', label: 'Hoa hồng Sale', visible: isManager || ['sale', 'sm'].includes(user?.role) },
     { id: 'periods', label: 'Kỳ thanh toán', visible: isManager },
   ].filter(t => t.visible);
 
@@ -600,7 +600,7 @@ const Commissions = () => {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="bg-background-light dark:bg-background-dark border-b border-border-light dark:border-border-dark">
+                <thead className="app-table-header bg-background-light dark:bg-background-dark border-b border-border-light dark:border-border-dark">
                   <tr>
                     <th className="px-4 py-3 text-left text-xs font-bold text-text-light dark:text-text-dark uppercase">KỲ</th>
                     <th className="px-4 py-3 text-left text-xs font-bold text-text-light dark:text-text-dark uppercase">LOẠI</th>

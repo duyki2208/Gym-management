@@ -81,9 +81,11 @@ const listCustomers = async ({ Customer, CustomerPackage, filters = {}, now = ne
     ["assignedStaff", "assignedStaff"],
   ]) {
     if (filters[filterName] && filters[filterName] !== "all") {
-      conditions.push({ [fieldName]: filters[filterName] });
+      conditions.push({ [fieldName]: filterName === "paymentStatus" && filters[filterName] === "attention" ? { $in: ["deposit", "unpaid"] } : filters[filterName] });
     }
   }
+
+  if (filters.paymentStatus === "attention") conditions.push({ status: { $in: ["active", "pending"] } });
 
   for (const [field, fromName, toName] of [
     ["startDate", "startDateFrom", "startDateTo"],

@@ -90,6 +90,23 @@ describe("Workout Session API Tests", () => {
     });
   });
 
+  it('deducts PT rather than member when both are active and member has the later expiry', async () => {
+    const member = await CustomerPackage.create({ customer: customerId, packageName: 'Member 12 tháng', packageKind: 'monthly',
+      startDate: new Date(), endDate: new Date(Date.now() + 365 * 86400000), price: 5000000, status: 'active' });
+    await Customer.findByIdAndUpdate(customerId, { activePackage: member._id, packageType: member.packageName, remainingSessions: 0 });
+    const result = await request(app).post(`/api/v1/workouts/${customerId}/deduct`)
+      .set('Authorization', `Bearer ${staffToken}`).set('Idempotency-Key', 'mixed-pt').send({ ptName: 'PT Hùng' });
+    expect(result.status).toBe(201);
+    expect(result.body.remainingSessions).toBe(11);
+    expect(result.body.session.customerPackage).toBe(String(packageId));
+    expect((await CustomerPackage.findById(member._id)).remainingSessions).toBe(0);
+    expect((await CustomerPackage.findById(packageId)).remainingSessions).toBe(11);
+    const retry = await request(app).post(`/api/v1/workouts/${customerId}/deduct`)
+      .set('Authorization', `Bearer ${staffToken}`).set('Idempotency-Key', 'mixed-pt').send({ ptName: 'PT Hùng' });
+    expect(retry.body.remainingSessions).toBe(11);
+    expect(await WorkoutSession.countDocuments({ customer: customerId })).toBe(1);
+  });
+
   describe("DELETE /api/v1/workouts/:id - Xóa buổi tập (Hoàn buổi tập)", () => {
     let sessionId;
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -8,7 +8,8 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import useDarkMode from '../../hooks/useDarkMode';
-import { notificationService } from '../../services/notificationService';
+import { useNotifications } from '../../hooks/useNotifications';
+import { getNotificationMeta, formatNotificationDate } from '../../utils/notificationPresentation';
 import { searchService } from '../../services/searchService';
 import { authService } from '../../services/authService';
 
@@ -18,6 +19,7 @@ const BREADCRUMB_MAP = {
   '/leads':                       [{ label: 'Khách hàng', path: '/customers' }, { label: 'Khách tiềm năng', path: '/leads' }],
   '/customers':                   [{ label: 'Khách hàng', path: '/customers' }, { label: 'Hội viên', path: '/customers' }],
   '/checkin':                     [{ label: 'Check-in', path: '/checkin' }],
+  '/notifications': [{ label: 'Thông báo', path: '/notifications' }],
   '/history':                     [{ label: 'Lịch sử', path: '/history' }],
   '/packages':                    [{ label: 'Gói tập', path: '/packages' }],
   '/products':                    [{ label: 'Cửa hàng', path: '/products/pos' }, { label: 'Sản phẩm', path: '/products' }],
@@ -28,6 +30,7 @@ const BREADCRUMB_MAP = {
   '/commissions':                 [{ label: 'Nhân sự', path: '/staff' }, { label: 'Hoa hồng', path: '/commissions' }],
   '/reports':                     [{ label: 'Báo cáo', path: '/reports/revenue' }],
   '/reports/revenue':             [{ label: 'Báo cáo', path: '/reports/revenue' }, { label: 'Doanh thu cơ sở', path: '/reports/revenue' }],
+  '/reports/end-of-shift':        [{ label: 'Báo cáo', path: '/reports/end-of-shift' }, { label: 'Báo cáo cuối ca', path: '/reports/end-of-shift' }],
   '/reports/pt-sessions':         [{ label: 'Báo cáo', path: '/reports/revenue' }, { label: 'Buổi tập PT', path: '/reports/pt-sessions' }],
   '/reports/sales-funnel':        [{ label: 'Báo cáo', path: '/reports/revenue' }, { label: 'Hợp đồng', path: '/reports/sales-funnel' }],
   '/reports/customer-analytics':  [{ label: 'Báo cáo', path: '/reports/revenue' }, { label: 'Phân tích khách hàng', path: '/reports/customer-analytics' }],
@@ -104,85 +107,6 @@ const ROLE_LABEL = {
   admin: 'Quản trị viên', accountant: 'Kế toán', manager: 'Quản lý',
   sm: 'SM', pm: 'PT Manager', om: 'OM', staff: 'Nhân viên',
   pt: 'PT', sale: 'Sale', reception: 'Lễ tân',
-};
-
-const NOTIFICATION_META = {
-  expiring_customer: {
-    actionLabel: 'Sắp hết hạn',
-    path: '/customers?status=expiring',
-    iconClass: 'bg-amber-100 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400',
-    statusClass: 'text-amber-600 dark:text-amber-400',
-  },
-  team_task: {
-    actionLabel: 'Cần thực hiện ngay',
-    path: '/?openTasks=true',
-    iconClass: 'bg-rose-100 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400',
-    statusClass: 'text-rose-600 dark:text-rose-400',
-  },
-  kpi_warning: {
-    actionLabel: 'Cần cải thiện KPI',
-    path: '/',
-    iconClass: 'bg-rose-100 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400',
-    statusClass: 'text-rose-600 dark:text-rose-400',
-  },
-  commission_ready: {
-    actionLabel: 'Kỳ hoa hồng đã sẵn sàng',
-    path: '/commissions',
-    iconClass: 'bg-blue-100 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400',
-    statusClass: 'text-blue-600 dark:text-blue-400',
-  },
-  stock_alert: {
-    actionLabel: 'Cần nhập thêm hàng',
-    path: '/products/inventory',
-    iconClass: 'bg-amber-100 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400',
-    statusClass: 'text-amber-600 dark:text-amber-400',
-  },
-  revenue_milestone: {
-    actionLabel: 'Đang tiến gần mục tiêu',
-    path: '/reports/revenue',
-    iconClass: 'bg-emerald-100 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400',
-    statusClass: 'text-emerald-600 dark:text-emerald-400',
-  },
-};
-
-const getNotificationMeta = (notification) => {
-  const base = NOTIFICATION_META[notification.type] || {
-    actionLabel: 'Cần kiểm tra',
-    path: '/',
-    iconClass: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400',
-    statusClass: 'text-gray-600 dark:text-gray-400',
-  };
-
-  if (notification.type !== 'expiring_customer') return base;
-
-  const daysLeft = Number(notification.daysLeft);
-  if (!Number.isFinite(daysLeft)) {
-    return { ...base, actionLabel: 'Kiểm tra hạn gói tập' };
-  }
-  if (daysLeft <= 0) {
-    return {
-      ...base,
-      actionLabel: 'Đã hết hạn',
-      iconClass: 'bg-rose-100 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400',
-      statusClass: 'text-rose-600 dark:text-rose-400',
-    };
-  }
-  return {
-    ...base,
-    actionLabel: `Còn ${daysLeft} ngày`,
-    iconClass: daysLeft <= 3
-      ? 'bg-rose-100 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400'
-      : base.iconClass,
-    statusClass: daysLeft <= 3
-      ? 'text-rose-600 dark:text-rose-400'
-      : base.statusClass,
-  };
-};
-
-const formatNotificationDate = (value) => {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date.toLocaleDateString('vi-VN');
 };
 
 const GlobalSearch = () => {
@@ -413,129 +337,49 @@ const GlobalSearch = () => {
 const NotificationBell = () => {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const [notifications, setNotifications] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const { notifications, unreadCount, markRead, isLoading, isError, refetch, enabled } = useNotifications();
   const ref = useRef(null);
-
-  const fetchNotifications = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await notificationService.getAll();
-      setNotifications(res?.notifications || []);
-    } catch {
-      setNotifications([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    fetchNotifications();
-    const interval = setInterval(fetchNotifications, 5 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, [fetchNotifications]);
-
-  useEffect(() => {
-    const handler = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
+    const outside = event => { if (ref.current && !ref.current.contains(event.target)) setOpen(false); };
+    const escape = event => { if (event.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', outside);
+    window.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('mousedown', outside); window.removeEventListener('keydown', escape); };
   }, []);
-
+  if (!enabled) return null;
   const count = notifications.length;
-
-  return (
-    <div ref={ref} className="relative">
-      <button
-        onClick={() => setOpen(v => !v)}
-        className={`
-          relative flex items-center justify-center w-9 h-9 rounded-xl transition-all duration-200
-          ${open
-            ? 'bg-primary/10 text-primary'
-            : 'text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-700 dark:hover:text-gray-200'
-          }
-        `}
-      >
-        <Bell size={18} />
-        {count > 0 && (
-          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 flex items-center justify-center bg-red-500 text-white text-[10px] font-bold rounded-full leading-none">
-            {count > 9 ? '9+' : count}
-          </span>
-        )}
-      </button>
-
-      {open && (
-        <div className="absolute right-0 top-full mt-2 w-80 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl z-50 overflow-hidden animate-slideDown">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-800">
-            <div className="flex items-center gap-2">
-              <Bell size={16} className="text-primary" />
-          <span className="font-semibold text-sm text-gray-800 dark:text-gray-100">Thông báo</span>
-              {count > 0 && (
-                <span className="bg-red-100 text-red-600 text-[10px] font-semibold px-1.5 py-0.5 rounded-full">{count}</span>
-              )}
-            </div>
-            <button onClick={() => setOpen(false)} className="text-gray-400 hover:text-gray-600">
-              <X size={14} />
-            </button>
-          </div>
-
-          <div className="max-h-72 overflow-y-auto">
-            {loading && (
-              <div className="px-4 py-6 text-center text-xs text-gray-400">Đang tải...</div>
-            )}
-            {!loading && count === 0 && (
-              <div className="px-4 py-8 text-center">
-                <Bell size={28} className="mx-auto text-gray-200 dark:text-gray-700 mb-2" />
-                <p className="text-sm text-gray-400">Không có thông báo</p>
-              </div>
-            )}
-            {!loading && notifications.map((n) => {
-              const meta = getNotificationMeta(n);
-              const notificationDate = formatNotificationDate(n.endDate);
-
-              return (
-                <button
-                  key={`${n.type}-${n.id}`}
-                  onClick={() => {
-                    navigate(meta.path);
-                    setOpen(false);
-                  }}
-                  className="w-full flex items-start gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-800/60 text-left transition-colors border-b border-gray-100 dark:border-gray-800 last:border-0"
-                >
-                  <div className={`mt-0.5 p-1.5 rounded-lg shrink-0 ${meta.iconClass}`}>
-                    <AlertCircle size={14} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-gray-800 dark:text-gray-100 line-clamp-2">{n.title}</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 line-clamp-2">{n.subtitle}</p>
-                    <p className={`text-xs font-semibold mt-1 ${meta.statusClass}`}>
-                      {meta.actionLabel}
-                    </p>
-                  </div>
-                  {(n.type === 'team_task' || notificationDate) && (
-                    <div className="flex items-center gap-1 text-gray-400 dark:text-gray-500 shrink-0">
-                      <Clock size={12} />
-                      <span className="text-[10px]">{n.type === 'team_task' ? 'Hôm nay' : notificationDate}</span>
-                    </div>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {count > 0 && (
-            <div className="border-t border-gray-100 dark:border-gray-800">
-              <button
-                onClick={() => { navigate('/customers?status=expiring'); setOpen(false); }}
-                className="w-full py-2.5 text-xs font-bold text-primary hover:bg-primary/5 transition-colors"
-              >
-                Xem tất cả khách sắp hết hạn
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
+  return <div ref={ref} className="relative">
+    <button type="button" aria-label="Mở thông báo" aria-expanded={open} aria-controls="notification-preview"
+      onClick={() => { if (!open) refetch(); setOpen(value => !value); }}
+      className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${open ? 'bg-primary/10 text-gray-800 dark:text-gray-100' : 'text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}>
+      <Bell size={18} />
+      {unreadCount > 0 && <span className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold leading-none text-white">{unreadCount > 9 ? '9+' : unreadCount}</span>}
+    </button>
+    {open && <div id="notification-preview" className="fixed left-3 right-3 top-16 z-50 mt-2 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:w-[min(360px,calc(100vw-32px))] overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl dark:border-gray-700 dark:bg-gray-900">
+      <div className="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-gray-800">
+        <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">Thông báo {count > 0 && `(${count})`}</span>
+        <button type="button" aria-label="Đóng thông báo" onClick={() => setOpen(false)} className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"><X size={16} /></button>
+      </div>
+      <div className="custom-scrollbar max-h-80 overflow-y-auto">
+        {isLoading ? <p className="px-4 py-6 text-center text-sm text-gray-500 dark:text-gray-400">Đang tải...</p>
+          : isError ? <div className="px-4 py-6 text-center"><p role="alert" className="text-sm text-red-700 dark:text-red-300">Không thể tải thông báo.</p><button onClick={() => refetch()} className="mt-2 rounded-lg border border-gray-200 px-3 py-2 text-sm dark:border-gray-700 dark:text-gray-200">Thử lại</button></div>
+          : count === 0 ? <p className="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400">Không có thông báo</p>
+          : notifications.slice(0, 6).map(notification => {
+            const meta = getNotificationMeta(notification);
+            const deadline = ['expiring_customer', 'sale_renewal'].includes(notification.type) && formatNotificationDate(notification.endDate);
+            return <button type="button" key={`${notification.type}-${notification.id}`}
+              onClick={() => { void markRead([notification]).catch(() => {}); navigate(meta.path); setOpen(false); }}
+              className="flex w-full items-start gap-3 border-b border-gray-100 px-4 py-3 text-left transition-colors last:border-0 hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/60">
+              <span className={`mt-0.5 shrink-0 rounded-lg p-1.5 ${meta.iconClass}`}><AlertCircle size={16} /></span>
+              <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-gray-800 dark:text-gray-100">{notification.title}</span><span className="mt-1 block text-xs text-gray-500 dark:text-gray-400">{notification.subtitle}</span><span className={`mt-1 block text-xs font-medium ${meta.statusClass}`}>{meta.actionLabel}</span>
+                {deadline && <span className="mt-1 flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400"><Clock size={12} />Hạn gói: {deadline}</span>}
+              </span>
+            </button>;
+          })}
+      </div>
+      <Link to="/notifications" onClick={() => setOpen(false)} className="block border-t border-gray-100 py-3 text-center text-sm font-medium text-gray-800 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-100 dark:hover:bg-gray-800">Xem tất cả thông báo</Link>
+    </div>}
+  </div>;
 };
 
 // ── User Menu ───────────────────────────────────────────────────
@@ -574,18 +418,18 @@ const UserMenu = () => {
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen(v => !v)}
-        className="flex items-center gap-2 px-2 py-1.5 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+        className="flex items-center gap-1 p-1 sm:gap-2 sm:px-2 sm:py-1.5 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
       >
-        <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center text-white font-semibold text-sm select-none shadow-sm">
+        <div className="w-8 h-8 rounded-full bg-primary dark:bg-primary/15 flex items-center justify-center text-text-light dark:text-primary font-semibold text-sm select-none shadow-sm">
           {initials}
         </div>
         <div className="hidden lg:block text-left">
           <p className="text-sm font-bold text-gray-800 dark:text-gray-100 leading-none mb-0.5 truncate max-w-[100px]">
             {user?.name || 'Account'}
           </p>
-          <p className="text-[10px] text-gray-400 capitalize leading-none">{roleLabel}</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400 capitalize leading-none">{roleLabel}</p>
         </div>
-        <ChevronDown size={14} className={`text-gray-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
+        <ChevronDown size={14} className={`hidden text-gray-400 transition-transform duration-200 sm:block ${open ? 'rotate-180' : ''}`} />
       </button>
 
       {open && (
@@ -725,8 +569,8 @@ const BranchSelector = () => {
 
   if (!isCentral) {
     return (
-      <div className="flex items-center h-10 px-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 text-gray-800 dark:text-gray-200 select-none shrink-0">
-        <span className="font-semibold text-sm">
+      <div className="flex items-center h-10 px-2 sm:px-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 text-gray-800 dark:text-gray-200 select-none shrink-0">
+        <span className="max-w-[80px] truncate font-semibold text-sm sm:max-w-none">
           {formatBranchButtonLabel(activeBranchObj.name)}
         </span>
       </div>
@@ -745,7 +589,7 @@ const BranchSelector = () => {
         }`}
         title="Bấm để chọn chi nhánh làm việc"
       >
-        <span className="font-semibold text-sm tracking-tight truncate max-w-[220px]">
+        <span className="font-semibold text-sm tracking-tight truncate max-w-[80px] sm:max-w-[220px]">
           {formatBranchButtonLabel(activeBranchObj.name)}
         </span>
         <ChevronDown size={15} className={`text-gray-400 dark:text-gray-500 transition-transform duration-200 shrink-0 ${open ? 'rotate-180 text-gray-700 dark:text-gray-200' : ''}`} />
@@ -798,9 +642,9 @@ const Header = () => {
   const [isDark, toggleDark] = useDarkMode();
 
   return (
-    <header className="app-header sticky top-0 z-30 h-16 flex items-center shrink-0 bg-surface-light dark:bg-surface-dark border-b border-border-light dark:border-border-dark px-4 gap-3">
+    <header className="app-header sticky top-0 z-30 h-16 flex items-center shrink-0 bg-surface-light dark:bg-surface-dark border-b border-border-light dark:border-border-dark px-2 gap-2 sm:px-4 sm:gap-3">
       {/* ── CENTER / BREADCRUMB & SEARCH ── */}
-      <div className="flex-1 flex items-center gap-4 min-w-0">
+      <div className="hidden min-w-0 flex-1 items-center gap-4 lg:flex">
         <Breadcrumb />
         <div className="flex-1">
           <GlobalSearch />
@@ -808,11 +652,11 @@ const Header = () => {
       </div>
 
       {/* ── RIGHT ── */}
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
         {/* Branch Selector / Active Branch Badge */}
         <BranchSelector />
 
-        <div className="w-px h-6 bg-gray-200 dark:bg-gray-700 mx-0.5" />
+        <div className="hidden h-6 w-px bg-gray-200 dark:bg-gray-700 sm:block sm:mx-0.5" />
 
         <button
           onClick={toggleDark}
@@ -823,9 +667,9 @@ const Header = () => {
           {isDark ? <Sun size={18} /> : <Moon size={18} />}
         </button>
 
-        <div className="w-px h-6 bg-gray-200 dark:bg-gray-700 mx-0.5" />
+        <div className="hidden h-6 w-px bg-gray-200 dark:bg-gray-700 sm:block sm:mx-0.5" />
         <NotificationBell />
-        <div className="w-px h-6 bg-gray-200 dark:bg-gray-700 mx-0.5" />
+        <div className="hidden h-6 w-px bg-gray-200 dark:bg-gray-700 sm:block sm:mx-0.5" />
         <UserMenu />
       </div>
     </header>

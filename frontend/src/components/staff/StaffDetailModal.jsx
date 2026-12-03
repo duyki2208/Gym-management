@@ -1,3 +1,4 @@
+import StaffKpiPanel from './StaffKpiPanel';
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { X, ChevronLeft, ChevronRight, UserCircle2, Calendar } from "lucide-react";
 import toast from "react-hot-toast";
@@ -181,6 +182,7 @@ const StaffDetailModal = ({ staff, onClose, isAdmin, onScheduleUpdate }) => {
 
           {/* Lịch làm việc */}
           <div className="w-full md:w-2/3 flex flex-col">
+            <div className="mb-5"><StaffKpiPanel staff={staff} /></div>
             <div className="flex justify-between items-center mb-6">
               <h3 className="text-lg font-bold flex items-center gap-2">
                 <Calendar size={20} className="text-blue-500" />
@@ -213,7 +215,7 @@ const StaffDetailModal = ({ staff, onClose, isAdmin, onScheduleUpdate }) => {
                 </div>
               ) : (
                 <table className="w-full text-left">
-                  <thead className="bg-gray-200/80 dark:bg-gray-800 border-b border-gray-300 dark:border-gray-700 uppercase font-bold text-black dark:text-white">
+                  <thead className="app-table-header bg-gray-200/80 dark:bg-gray-800 border-b border-gray-300 dark:border-gray-700 uppercase font-bold text-black dark:text-white">
                     <tr>
                       <th className="py-2.5 px-3 text-sm font-bold text-black dark:text-white w-1/3">
                         THỨ / NGÀY

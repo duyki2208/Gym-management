@@ -22,6 +22,8 @@ const resolveMonthYear = ({ month, year, now = new Date() }) => ({
 });
 
 const resolveVisibleCommissionTypes = ({ role, canReadAll }) => {
+  if (role === "sm") return ["sale"];
+  if (role === "pm") return ["pt"];
   if (canReadAll) return ["pt", "sale"];
   if (["pt", "pm"].includes(role)) return ["pt"];
   if (["sale", "sm"].includes(role)) return ["sale"];

@@ -1,6 +1,8 @@
 const Setting = require("../models/Setting");
 const {
   AUTHORIZATION_POLICY_VERSION,
+  ROLE_PERMISSIONS,
+  resolveRolePermissionsFromSetting,
   PERMISSIONS,
   userHasPermission,
 } = require("../middleware/permissions");
@@ -51,6 +53,9 @@ const getSettings = async (req, res) => {
       await setting.save();
     }
     const data = setting.toObject();
+    data.defaultRolePermissions = Object.fromEntries(Object.entries(ROLE_PERMISSIONS).filter(([role]) => role !== 'admin'));
+    data.rolePermissions = Object.fromEntries(Object.keys(data.defaultRolePermissions).map(role => [role, resolveRolePermissionsFromSetting(role, data)]));
+    data.rolePermissionsVersion = AUTHORIZATION_POLICY_VERSION;
     if (!(await userHasPermission(req, PERMISSIONS.SETTINGS_SENSITIVE_READ))) {
       delete data.sepayApiKey;
       delete data.cameraRtspUrl;
@@ -84,7 +89,7 @@ const updateSettings = async (req, res) => {
       // Hoa hồng Sale
       saleNewContractRate, saleRenewRate, saleUpsellRate,
       // KPI
-      ptMonthlySessionTarget,
+      ptMonthlySessionTarget, ptMonthlyRevenueTarget,
       saleMonthlyRevenueTarget, saleMonthlyContractTarget, saleMonthlyRenewTarget,
       // Vận hành
       gymCapacity, minStockAlert, transferFee,
@@ -146,7 +151,7 @@ const updateSettings = async (req, res) => {
     const numericFields = {
       targetRevenue, ptSessionPrice, ptCommissionRate,
       saleNewContractRate, saleRenewRate, saleUpsellRate,
-      ptMonthlySessionTarget,
+      ptMonthlySessionTarget, ptMonthlyRevenueTarget,
       saleMonthlyRevenueTarget, saleMonthlyContractTarget, saleMonthlyRenewTarget,
       gymCapacity, minStockAlert, transferFee,
       expiryReminderDays, inactiveDays, faceMatchThreshold,
@@ -169,13 +174,21 @@ const updateSettings = async (req, res) => {
 
     if (reminderTemplates !== undefined) setting.reminderTemplates = reminderTemplates;
     if (rolePermissions !== undefined) {
-      setting.rolePermissions = rolePermissions;
+      const validPermissions = new Set(Object.values(PERMISSIONS));
+      if (!rolePermissions || typeof rolePermissions !== 'object' || Array.isArray(rolePermissions)
+        || Object.entries(rolePermissions).some(([role, values]) => role === 'admin' || !Object.hasOwn(ROLE_PERMISSIONS, role)
+          || !Array.isArray(values) || values.some(value => !validPermissions.has(value)))) {
+        return res.status(400).json({ success: false, message: 'Ma trận vai trò hoặc quyền không hợp lệ.' });
+      }
+      setting.rolePermissions = Object.fromEntries(Object.keys(ROLE_PERMISSIONS).filter(role => role !== 'admin')
+        .map(role => [role, [...new Set(rolePermissions[role] ?? resolveRolePermissionsFromSetting(role, setting.toObject()))]]));
       setting.rolePermissionsVersion = AUTHORIZATION_POLICY_VERSION;
     }
 
     // Cập nhật các trường số
     for (const [key, value] of Object.entries(numericFields)) {
       if (value !== undefined && value !== null && value !== "") {
+        if (key.includes('Target') && (!Number.isFinite(Number(value)) || Number(value) < 0)) return res.status(400).json({ success: false, message: "Chỉ tiêu KPI phải là số không âm." });
         setting[key] = Number(value);
       }
     }

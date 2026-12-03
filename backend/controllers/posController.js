@@ -12,6 +12,7 @@ const {
   PaymentCompletionError,
 } = require('../services/posPaymentService');
 const { PERMISSIONS, userHasPermission } = require('../middleware/permissions');
+const { groupedSales, enrichOrders } = require('../services/posDayReportService');
 const { parseSepayEvent, assertSepayOrder } = require('../services/sepayWebhookService');
 
 
@@ -102,19 +103,20 @@ exports.handleWebhook = async (req, res) => {
       paymentMethod: 'Chuyển khoản QR',
       paymentProvider: 'sepay',
       providerTransactionId: sepayTxId,
+      eventPayload: req.body,
     });
 
-    console.log(`[Webhook SePay] [Chi nhánh ${branchCode}] Đối soát thành công đơn hàng ${matchedOrder._id}, hóa đơn ${paymentResult.invoice.code}`);
+    console.log(`[Webhook SePay] [Chi nhánh ${branchCode}] Đối soát thành công đơn hàng ${matchedOrder._id}, hóa đơn ${paymentResult.invoice?.code || "đã đối soát"}`);
 
     return res.status(200).json({
       success: true,
-      message: paymentResult.repaired
+      message: paymentResult.receiptClosed ? 'Khoản thu đã được đối soát, không xử lý lại' : paymentResult.repaired
         ? 'Đã khôi phục đầy đủ dữ liệu thanh toán còn thiếu'
         : paymentResult.duplicate
           ? 'Giao dịch đã được xử lý trước đó'
           : 'Thanh toán thành công và đã tạo hóa đơn',
       orderId: matchedOrder._id,
-      invoiceCode: paymentResult.invoice.code,
+      invoiceCode: paymentResult.invoice?.code || null,
       idempotent: paymentResult.duplicate,
       repaired: paymentResult.repaired,
       atomic: paymentResult.usedTransaction,
@@ -144,151 +146,43 @@ exports.handleWebhook = async (req, res) => {
 
 exports.getSales = async (req, res) => {
   try {
-    const { startDate, endDate, search, paymentMethod, preset } = req.query;
-    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
-    let filter = {};
-    if (!(await userHasPermission(req, PERMISSIONS.POS_READ_ALL))) {
-      filter.staff = req.user._id;
+    const { vietnamRange } = require('../services/posReportingService');
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const filter = {};
+    if (!(await userHasPermission(req, PERMISSIONS.POS_READ_ALL))) filter.staff = new mongoose.Types.ObjectId(String(req.user._id));
+    else if (req.query.staffId) {
+      if (!mongoose.isObjectIdOrHexString(req.query.staffId)) return res.status(400).json({ message: 'Nhân viên không hợp lệ.' });
+      filter.staff = new mongoose.Types.ObjectId(req.query.staffId);
     }
-
-    // Lọc thời gian theo preset hoặc ngày tùy chọn
-    let start, end;
-    const now = new Date();
-    
-    if (preset === 'today') {
-      start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
-      end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-    } else if (preset === 'yesterday') {
-      const yesterday = new Date(now);
-      yesterday.setDate(now.getDate() - 1);
-      start = new Date(yesterday.getFullYear(), yesterday.getMonth(), yesterday.getDate(), 0, 0, 0);
-      end = new Date(yesterday.getFullYear(), yesterday.getMonth(), yesterday.getDate(), 23, 59, 59, 999);
-    } else if (preset === 'thisWeek') {
-      const dayOfWeek = now.getDay();
-      const distanceToMonday = (dayOfWeek + 6) % 7;
-      start = new Date(now);
-      start.setDate(now.getDate() - distanceToMonday);
-      start.setHours(0, 0, 0, 0);
-      end = new Date(now);
-      end.setHours(23, 59, 59, 999);
-    } else if (preset === '7days') {
-      start = new Date(now);
-      start.setDate(now.getDate() - 7);
-      start.setHours(0, 0, 0, 0);
-      end = new Date(now);
-      end.setHours(23, 59, 59, 999);
-    } else if (preset === '30days') {
-      start = new Date(now);
-      start.setDate(now.getDate() - 30);
-      start.setHours(0, 0, 0, 0);
-      end = new Date(now);
-      end.setHours(23, 59, 59, 999);
-    } else if (preset === 'thisMonth') {
-      start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0);
-      end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-    } else if (startDate || endDate) {
-      if (startDate) {
-        start = new Date(startDate);
-        start.setHours(0, 0, 0, 0);
-      }
-      if (endDate) {
-        end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
-      }
-    } else if (preset === 'all') {
-      // Không lọc ngày
-    } else {
-      // Mặc định: Hôm nay
-      start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
-      end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-    }
-
-    if (start || end) {
-      filter.createdAt = {};
-      if (start) filter.createdAt.$gte = start;
-      if (end) filter.createdAt.$lte = end;
-    }
-
-    if (paymentMethod && paymentMethod !== 'all') {
-      filter.paymentMethod = paymentMethod;
-    }
-
-    const populateSales = (query) => query
-      .populate('customer', 'name phone email')
-      .populate('details.product', 'name category imageUrl sellPrice');
-
-    let sales;
-    let totalOrders;
-    let summaryRows;
-
-    if (search && search.trim()) {
-      // Search spans populated customer/product fields, so retain the existing
-      // matching semantics and paginate only after those references are loaded.
-      sales = await populateSales(SaleOrder.find(filter).sort({ createdAt: -1 }));
-
-      const q = search.trim().toLowerCase();
-      sales = sales.filter(s => {
-        const code = `XBH${s._id.toString().slice(-8).toUpperCase()}`.toLowerCase();
-        const rawId = s._id.toString().toLowerCase();
-        const custName = (s.customer?.name || 'Khách lẻ').toLowerCase();
-        const custPhone = (s.customer?.phone || '').toLowerCase();
-        const prodMatch = s.details?.some(d => d.product?.name?.toLowerCase().includes(q));
-        return code.includes(q) || rawId.includes(q) || custName.includes(q) || custPhone.includes(q) || prodMatch;
-      });
-      totalOrders = sales.length;
-      summaryRows = sales;
-      sales = sales.slice((page - 1) * limit, page * limit);
-    } else {
-      [sales, totalOrders, summaryRows] = await Promise.all([
-        populateSales(
-          SaleOrder.find(filter)
-            .sort({ createdAt: -1 })
-            .skip((page - 1) * limit)
-            .limit(limit)
-        ),
-        SaleOrder.countDocuments(filter),
-        SaleOrder.aggregate([
-          { $match: filter },
-          {
-            $group: {
-              _id: '$status',
-              count: { $sum: 1 },
-              totalAmount: { $sum: { $ifNull: ['$totalAmount', 0] } },
-            },
-          },
-        ]),
+    const range = vietnamRange(req.query);
+    if (range) filter.createdAt = range;
+    if (req.query.paymentMethod && req.query.paymentMethod !== 'all') filter.paymentMethod = req.query.paymentMethod;
+    if (req.query.status && req.query.status !== 'all') filter.status = req.query.status;
+    if (req.query.search?.trim()) {
+      const q = req.query.search.trim().slice(0, 100);
+      const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escaped, 'i');
+      const [products, customers, staff, invoices] = await Promise.all([
+        Product.find({ name: regex }).select('_id').lean(), Customer.find({ $or: [{ name: regex }, { phone: regex }] }).select('_id').lean(),
+        (req.models?.User || require('../models/User')).find({ $or: [{ fullName: regex }, { username: regex }] }).select('_id').lean(),
+        Invoice.find({ type: 'pos', $or: [{ code: regex }, { 'items.name': regex }] }).select('referenceId').lean(),
       ]);
+      const code = q.replace(/^XBH/i, '');
+      filter.$or = [{ _id: { $in: invoices.map(invoice => invoice.referenceId) } }, { 'details.product': { $in: products.map(p => p._id) } }, { customer: { $in: customers.map(c => c._id) } }, { staff: { $in: staff.map(u => u._id) } }, { paymentReference: regex }];
+      if (/^[a-f0-9]{8}$/i.test(code)) filter.$or.push({ $expr: { $regexMatch: { input: { $toString: '$_id' }, regex: code + '$', options: 'i' } } });
+      if (mongoose.isObjectIdOrHexString(q)) filter.$or.push({ _id: new mongoose.Types.ObjectId(q) });
     }
-
-    // Tính toán tổng số liệu (Summary) — Chỉ tính đơn đã thanh toán hoàn tất (không công nợ)
-    const totalAmountSum = search && search.trim()
-      ? summaryRows
-        .filter(item => item.status === 'Đã thanh toán')
-        .reduce((sum, item) => sum + (item.totalAmount || 0), 0)
-      : (summaryRows.find(item => item._id === 'Đã thanh toán')?.totalAmount || 0);
-    const paidAmountSum = totalAmountSum;
-    const dueAmountSum = 0;
-
-    res.status(200).json({
-      success: true,
-      sales,
-      summary: {
-        totalAmount: totalAmountSum,
-        totalPaid: paidAmountSum,
-        totalDue: dueAmountSum,
-        totalOrders
-      },
-      pagination: {
-        page,
-        limit,
-        totalItems: totalOrders,
-        totalPages: Math.max(1, Math.ceil(totalOrders / limit)),
-      },
-    });
-  } catch (error) {
-    res.status(500).json({ success: false, message: 'Lỗi lấy danh sách bán hàng', error: error.message });
-  }
+    if (req.query.groupBy === 'day') return res.json(await groupedSales({ SaleOrder, Invoice, filter, page, limit: Math.min(limit, 10) }));
+    const [sales, totalOrders, sums, products] = await Promise.all([
+      SaleOrder.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).populate('customer', 'name phone').populate('staff', 'fullName username role').populate('details.product', 'name category').lean(),
+      SaleOrder.countDocuments(filter),
+      SaleOrder.aggregate([{ $match: { $and: [filter, { status: 'Đã thanh toán' }] } }, { $group: { _id: '$paymentMethod', amount: { $sum: '$totalAmount' } } }]),
+      req.query.view === 'products' ? SaleOrder.aggregate([{ $match: { $and: [filter, { status: 'Đã thanh toán' }] } }, { $unwind: '$details' }, { $group: { _id: { product: '$details.product', sellPrice: '$details.sellPrice' }, quantity: { $sum: '$details.quantity' }, totalAmount: { $sum: { $multiply: ['$details.quantity', '$details.sellPrice'] } } } }, { $lookup: { from: Product.collection.name, localField: '_id.product', foreignField: '_id', as: 'product' } }, { $sort: { totalAmount: -1 } }]) : [],
+    ]);
+    const totalPaid = sums.reduce((sum, row) => sum + row.amount, 0);
+    res.json({ success: true, sales: await enrichOrders({ orders: sales, Invoice }), products, summary: { totalOrders, totalAmount: totalPaid, totalPaid, cashPaid: sums.find(s => s._id === 'Tiền mặt')?.amount || 0, bankPaid: sums.find(s => s._id === 'Chuyển khoản QR')?.amount || 0 }, pagination: { page, limit, totalItems: totalOrders, totalPages: Math.max(1, Math.ceil(totalOrders / limit)) } });
+  } catch (error) { res.status(error.statusCode || 500).json({ message: error.message }); }
 };
 
 // @desc    Xác nhận thanh toán thủ công cho đơn hàng POS VietQR
@@ -305,7 +199,7 @@ exports.confirmPayment = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      message: paymentResult.repaired
+      message: paymentResult.receiptClosed ? 'Khoản thu đã được đối soát, không xử lý lại' : paymentResult.repaired
         ? 'Đã khôi phục đầy đủ dữ liệu thanh toán còn thiếu'
         : paymentResult.duplicate
           ? 'Đơn hàng đã được xác nhận thanh toán trước đó'
@@ -328,7 +222,7 @@ exports.confirmPayment = async (req, res) => {
 // @route   PATCH /api/v1/pos/orders/:id/cancel
 exports.cancelOrder = async (req, res) => {
   try {
-    const saleOrder = await posOrderService.cancelOrder({ models: getPosModels(req), orderId: req.params.id });
+    const saleOrder = await posOrderService.cancelOrder({ models: getPosModels(req), orderId: req.params.id, actorId: req.user?._id });
     res.json({ success: true, saleOrder, message: 'Đã hủy đơn hàng và hoàn trả tồn kho thành công' });
   } catch (error) {
     res.status(error.statusCode || 500).json({ success: false, code: error.code, message: error.message });

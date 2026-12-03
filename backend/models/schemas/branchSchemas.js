@@ -41,6 +41,8 @@ const userSchema = new mongoose.Schema(
     specialty: { type: String },
     isActive: { type: Boolean, default: true },
     authVersion: { type: Number, default: 0, select: false },
+    notificationReadAt: { type: Map, of: Date, default: {}, select: false },
+    notificationHiddenAt: { type: Map, of: Date, default: {}, select: false },
   },
   { timestamps: true }
 );
@@ -152,6 +154,7 @@ const customerPackageSchema = new mongoose.Schema(
     customer: { type: mongoose.Schema.Types.ObjectId, ref: "Customer", required: true },
     package: { type: mongoose.Schema.Types.ObjectId, ref: "Package" },
     packageName: { type: String, required: true },
+    packageKind: { type: String, enum: ["monthly", "session"] },
     category: { type: String, enum: ["maintenance", "trial"], default: "maintenance" },
     appliedCommissionRate: { type: Number, default: null },
     startDate: { type: Date, required: true },
@@ -270,6 +273,10 @@ const checkInSchema = new mongoose.Schema(
     customerName: { type: String, required: true },
     customerCode: { type: String, required: true },
     packageType: { type: String },
+    customerPackage: { type: mongoose.Schema.Types.ObjectId, ref: 'CustomerPackage' },
+    entryType: { type: String, enum: ['member', 'pt'], default: 'member' },
+    pt: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    confirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     time: { type: Date, default: Date.now },
   },
   { timestamps: true }
@@ -401,6 +408,22 @@ transactionSchema.index(
 // 8. SaleOrder Schema
 const saleOrderSchema = new mongoose.Schema(
   {
+    operationalTrackingVersion: Number,
+    checkoutFingerprint: String,
+    creationShiftId: { type: mongoose.Schema.Types.ObjectId, ref: 'OperationalShift' },
+    cashReceiptShiftId: { type: mongoose.Schema.Types.ObjectId, ref: 'OperationalShift' },
+    counterId: { type: mongoose.Schema.Types.ObjectId, ref: 'PosCounter' },
+    businessDate: String,
+    outsideReason: String,
+    paymentState: { type: String, enum: ['unpaid', 'received', 'review'] },
+    fulfillmentState: { type: String, enum: ['pending', 'reserved', 'sold', 'released', 'review'] },
+    exceptionState: { type: String, enum: ['none', 'open', 'resolved'] },
+    cancelRequest: {
+      status: { type: String, enum: ['pending'] },
+      reason: { type: String, maxlength: 1000 },
+      requestedAt: Date,
+      requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    },
     customer: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Customer",
@@ -455,6 +478,9 @@ saleOrderSchema.index({ operationKey: 1 }, { unique: true, partialFilterExpressi
 // 9. Product Schema
 const productSchema = new mongoose.Schema(
   {
+    isActive: { type: Boolean, default: true },
+    discontinuedAt: Date,
+    discontinuedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     name: { type: String, required: true },
     category: {
       type: String,
@@ -475,6 +501,9 @@ productSchema.index({ name: "text" });
 // 10. ImportOrder Schema
 const importOrderSchema = new mongoose.Schema(
   {
+    staff: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    operationKey: { type: String, unique: true, sparse: true },
+    requestFingerprint: String,
     supplier: { type: String, default: "Nhà cung cấp lẻ" },
     totalAmount: { type: Number, required: true, default: 0 },
     details: [
@@ -622,7 +651,8 @@ const kpiTargetSchema = new mongoose.Schema(
     },
     month: { type: Number, required: true, min: 1, max: 12 },
     year: { type: Number, required: true },
-    ptSessionTarget: { type: Number },
+    ptSessionTarget: { type: Number, min: 0 },
+    ptRevenueTarget: { type: Number, min: 0 },
     saleRevenueTarget: { type: Number },
     saleNewContractTarget: { type: Number },
     saleRenewTarget: { type: Number },
@@ -738,6 +768,7 @@ const settingSchema = new mongoose.Schema(
     saleRenewRate: { type: Number, default: 3 },
     saleUpsellRate: { type: Number, default: 4 },
     ptMonthlySessionTarget: { type: Number, default: 80 },
+    ptMonthlyRevenueTarget: { type: Number, default: 0, min: 0 },
     saleMonthlyRevenueTarget: { type: Number, default: 100000000 },
     saleMonthlyContractTarget: { type: Number, default: 20 },
     saleMonthlyRenewTarget: { type: Number, default: 15 },
@@ -790,34 +821,58 @@ const settingSchema = new mongoose.Schema(
       }),
     },
     // Ma trận phân quyền các vai trò
-      rolePermissions: {
-      type: mongoose.Schema.Types.Mixed,
-      default: () => ({
-        manager: ["view_dashboard", "manage_customers", "checkin", "view_reports", "pos_sell", "manage_staff", "manage_closures"],
-        accountant: ["view_dashboard", "view_reports", "view_financials", "view_invoices"],
-        sale: ["view_dashboard", "manage_leads", "manage_customers", "checkin", "pos_sell", "view_commissions"],
-        pt: ["view_dashboard", "checkin", "manage_workouts", "view_commissions"],
-        reception: ["view_dashboard", "checkin", "manage_customers", "pos_sell", "deduct_workout"],
-        }),
-      },
-      rolePermissionsVersion: { type: Number, default: 1 },
+      rolePermissions: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },
+      rolePermissionsVersion: { type: Number, default: 5 },
   },
   { timestamps: true }
 );
 
 // 19. TeamTask Schema
-const teamTaskSchema = new mongoose.Schema(
-  {
-    timeSlot: { type: String, required: true },
-    task: { type: String, required: true },
-    isCompleted: { type: Boolean, default: false },
-    date: { type: String, required: true },
-    team: { type: String, enum: ["sale", "pt", "reception"], default: "reception" },
-  },
-  { timestamps: true }
-);
-
+const teamTaskSchema = new mongoose.Schema({
+  assigneeType: { type: String, enum: ['self', 'user', 'team'] },
+  assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  createdByRole: String,
+  remindBeforeMinutes: { type: Number, min: 0, max: 1440, default: 15 },
+  repeat: { type: String, enum: ['none', 'daily'], default: 'none' },
+  dailyTemplate: { type: mongoose.Schema.Types.ObjectId, ref: 'DailyTaskTemplate' },
+  manualRemindedAt: Date,
+  manualRemindedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  deletedAt: Date,
+  status: { type: String, enum: ['pending', 'in_progress', 'completed', 'cancelled'], default: 'pending' },
+  completedAt: Date,
+  completedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  completionNote: String,
+  completedLate: Boolean,
+  closedAt: Date,
+  closedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  closeReason: String,
+  timeSlot: { type: String, required: true },
+  task: { type: String, required: true },
+  isCompleted: { type: Boolean, default: false },
+  date: { type: String, required: true },
+  team: { type: String, enum: ['sale', 'pt', 'reception'], default: 'reception' },
+}, { timestamps: true });
 teamTaskSchema.index({ date: 1 });
+teamTaskSchema.index({ createdBy: 1, date: -1 });
+teamTaskSchema.index({ assignedTo: 1, date: -1 });
+teamTaskSchema.index({ dailyTemplate: 1, date: 1 }, { unique: true, partialFilterExpression: { dailyTemplate: { $type: 'objectId' } } });
+const dailyTaskTemplateSchema = new mongoose.Schema({
+  timeSlot: { type: String, required: true, maxlength: 50 },
+  task: { type: String, required: true, maxlength: 1000 },
+  team: { type: String, enum: ['sale', 'pt', 'reception'] },
+  assigneeType: { type: String, enum: ['self', 'user', 'team'] },
+  assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  createdByRole: String,
+  remindBeforeMinutes: { type: Number, min: 0, max: 1440, default: 15 },
+  startDate: { type: String, required: true },
+  isActive: { type: Boolean, default: true },
+  stoppedAt: Date,
+  stoppedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+}, { timestamps: true });
+dailyTaskTemplateSchema.index({ team: 1, isActive: 1 });
+dailyTaskTemplateSchema.index({ createdBy: 1, isActive: 1 });
 
 // 20. WorkoutSession Schema
 const workoutSessionSchema = new mongoose.Schema(
@@ -1008,6 +1063,7 @@ module.exports = {
   sessionSchema,
   settingSchema,
   teamTaskSchema,
+  dailyTaskTemplateSchema,
   workoutSessionSchema,
   contractTransferSchema,
   auditLogSchema,

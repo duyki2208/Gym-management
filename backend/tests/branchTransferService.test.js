@@ -146,11 +146,12 @@ test("existing target member is reused and its longer active contract is retaine
 });
 
 test("a stale recognition cache cannot admit a member after its source contract moved", async () => {
+  await source.CustomerPackage.updateOne({ _id: pkg._id }, { $set: { packageKind: "monthly" } });
   checkins.invalidateEmbeddingCache();
   faceClient.recognize.mockResolvedValue({ matched: true, member_id: String(customer._id), confidence: 0.95 });
   const enqueue = jest.spyOn(queueService, "enqueue").mockReturnValue("disabled");
   const response = () => ({ statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } });
-  const req = { models: source, branchCode: "HN01", file: { buffer: Buffer.from("test-frame") } };
+  const req = { user: { _id: new mongoose.Types.ObjectId() }, models: source, branchCode: "HN01", file: { buffer: Buffer.from("test-frame") } };
   const before = response(); await checkins.recognizeFace(req, before);
   expect(before.body.checkinId).toBeDefined();
   // Direct service call deliberately does not invalidate the controller's local cache.

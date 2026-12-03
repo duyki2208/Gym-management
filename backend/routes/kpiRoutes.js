@@ -5,7 +5,7 @@ const { protect } = require("../middleware/authMiddleware");
 const { PERMISSIONS, requirePermission, requireSelfOrPermission } = require("../middleware/permissions");
 
 // === Leaderboard (xếp hạng doanh số) ===
-router.get("/leaderboard", protect, kpiController.getKPILeaderboard);
+router.get("/leaderboard", protect, requirePermission(PERMISSIONS.KPI_READ_ALL), kpiController.getKPILeaderboard);
 
 // === Xem tiến độ KPI cá nhân ===
 router.get(

@@ -217,7 +217,7 @@ const PTSessionReportView = ({ selectedMonth, selectedYear, setSelectedMonth, se
         {/* Data Table */}
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
-            <thead className="bg-background-light dark:bg-surface-dark/80 text-text-light dark:text-text-dark font-semibold tracking-wide text-xs border-b border-border-light dark:border-border-dark">
+            <thead className="app-table-header bg-background-light dark:bg-surface-dark/80 text-text-light dark:text-text-dark font-semibold tracking-wide text-xs border-b border-border-light dark:border-border-dark">
               <tr>
                 <th className="px-4 py-3.5">Thời gian</th>
                 <th className="px-4 py-3.5">Hội viên</th>

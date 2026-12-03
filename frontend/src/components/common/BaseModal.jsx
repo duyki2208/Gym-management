@@ -22,6 +22,8 @@ const BaseModal = ({
   maxWidth = "max-w-2xl",
   children,
   footer,
+  wrapHeader = false,
+  headerClassName,
   headerGradient = "from-emerald-600 to-emerald-700",
 }) => {
   useEffect(() => {
@@ -43,11 +45,14 @@ const BaseModal = ({
     >
       <div
         className={`bg-surface-light dark:bg-surface-dark rounded-xl border border-border-light dark:border-border-dark shadow-xl overflow-hidden w-full ${maxWidth} max-h-[90vh] flex flex-col`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header Gradient */}
         <div
-          className={`bg-gradient-to-r ${headerGradient} px-6 py-4 text-white flex items-center justify-between shrink-0`}
+          className={`${headerClassName || `bg-gradient-to-r ${headerGradient}`} px-6 py-4 text-white flex items-center justify-between shrink-0`}
         >
           <div className="flex items-center gap-3 min-w-0">
             {icon && (
@@ -56,11 +61,11 @@ const BaseModal = ({
               </div>
             )}
             <div className="min-w-0">
-              <h3 className="font-semibold text-lg sm:text-xl truncate text-white">
+              <h3 className={`font-semibold text-lg sm:text-xl text-white ${wrapHeader ? "break-words text-balance" : "truncate"}`}>
                 {title}
               </h3>
               {subtitle && (
-                <p className="text-xs text-emerald-50/90 font-normal truncate mt-0.5">
+                <p className={`text-xs text-emerald-50/90 font-normal mt-0.5 ${wrapHeader ? "break-words" : "truncate"}`}>
                   {subtitle}
                 </p>
               )}

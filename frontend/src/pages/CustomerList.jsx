@@ -20,25 +20,9 @@ import CustomerModal from "../components/customer/CustomerModal"; // Existing Ed
 import CustomerDetailModal from "../components/customer/CustomerDetailModal"; // New Detail Modal
 import toast from "react-hot-toast";
 import { useConfirm } from "../context/ConfirmContext";
+import { getCustomerStatus } from "../utils/dateUtils";
 import PageHeader from "../components/common/PageHeader";
 import { useAuth } from "../context/AuthContext";
-
-const getCustomerStatus = (startDate, endDate, status) => {
-  if (status === "frozen") return { status: "frozen", label: "Bảo lưu" };
-  if (!endDate) return { status: "active", label: "Hoạt động" };
-  const now = new Date();
-  const start = startDate ? new Date(startDate) : now;
-  const end = new Date(endDate);
-  
-  if (start.getTime() > now.getTime() + 86400000) { 
-      return { status: "not_activated", label: "Chưa kích hoạt" };
-  }
-
-  const diff = Math.ceil((end - now) / (1000 * 60 * 60 * 24));
-  if (diff < 0) return { status: "expired", label: "Hết hạn" };
-  if (diff <= 14) return { status: "expiring", label: "Sắp hết hạn" };
-  return { status: "active", label: "Hoạt động" };
-};
 
 const CustomerList = () => {
   const { hasPermission } = useAuth();
@@ -63,7 +47,7 @@ const CustomerList = () => {
   const [searchTerm, setSearchTerm] = useState(initialSearch);
   const [debouncedSearch, setDebouncedSearch] = useState(initialSearch);
   const [filterStatus, setFilterStatus] = useState(searchParams.get('status') || "all"); 
-  const [filterPayment, setFilterPayment] = useState("all");
+  const [filterPayment, setFilterPayment] = useState(searchParams.get("paymentStatus") || "all");
   const [filterContract, setFilterContract] = useState("all");
   const [filterPackage, setFilterPackage] = useState("all");
   const [filterStartDateFrom, setFilterStartDateFrom] = useState("");
@@ -110,7 +94,7 @@ const CustomerList = () => {
   useEffect(() => {
     const targetId = searchParams.get('id');
     if (targetId && customers.length > 0) {
-      const target = customers.find(c => c._id === targetId || c.id === targetId);
+      const target = customers.find(c => c._id === targetId || c.id === targetId || c.customerId === targetId);
       if (target) {
         setSelectedCustomer(target);
         setShowDetailModal(true);
@@ -326,19 +310,20 @@ const CustomerList = () => {
         )}
       />
 
+      <section className="customer-list-panel overflow-hidden rounded-lg border border-border-light bg-surface-light dark:border-border-dark dark:bg-surface-dark">
       {/* ── Khối 2: Filter Bar Cải Tiến (Phân cấp Primary & Secondary) ── */}
-      <div className="flex flex-col gap-3 rounded-lg border border-border-light bg-surface-light p-3 dark:border-border-dark dark:bg-surface-dark">
+      <div className="flex flex-col gap-3 border-b border-border-light p-4 dark:border-border-dark">
         {/* Hàng 1: Primary Filters + Ô tìm kiếm + Nút Nâng cao */}
         <div className="flex items-center gap-3 flex-wrap">
           {/* Ô tìm kiếm nổi bật */}
-          <div className="relative flex-1 min-w-[260px]">
-            <Search size={18} className="absolute left-3.5 top-3 text-gray-400" />
+          <div className="relative min-w-0 basis-full sm:basis-64 flex-1">
+            <Search size={18} className="absolute left-3.5 top-3 text-text-muted-light dark:text-text-muted-dark" />
             <input
               id="customerListSearchInput"
               name="customerListSearch"
               type="text"
               aria-label="Tìm kiếm hội viên theo tên hoặc số điện thoại"
-              className="w-full pl-10 pr-4 h-10 border border-border-light dark:border-border-dark rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-sm bg-background-light dark:bg-background-dark text-text-light dark:text-text-dark placeholder:text-gray-400 transition-colors"
+              className="customer-filter-control w-full pl-10 pr-4 h-10 border border-border-light dark:border-border-dark rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-sm font-medium bg-background-light dark:bg-background-dark text-text-light dark:text-text-dark placeholder:text-gray-400 transition-colors"
               placeholder="Tìm theo tên, SĐT, mã hội viên..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
@@ -350,10 +335,10 @@ const CustomerList = () => {
             <select
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
-              className={`w-full h-10 px-3 text-sm font-medium rounded-xl border transition-all cursor-pointer ${
+              className={`customer-filter-control w-full h-10 px-3 text-sm font-medium rounded-lg border transition-colors cursor-pointer ${
                 filterStatus !== "all"
                   ? "border-primary bg-primary/10 text-text-light dark:text-primary font-semibold"
-                  : "border-border-light dark:border-border-dark bg-background-light dark:bg-background-dark text-gray-700 dark:text-gray-300"
+                  : "border-border-light dark:border-border-dark bg-background-light dark:bg-background-dark text-text-light dark:text-text-dark"
               }`}
             >
               <option value="all">Trạng thái: Tất cả</option>
@@ -370,10 +355,10 @@ const CustomerList = () => {
             <select
               value={filterPackage}
               onChange={(e) => setFilterPackage(e.target.value)}
-              className={`w-full h-10 px-3 text-sm font-medium rounded-xl border transition-all cursor-pointer ${
+              className={`customer-filter-control w-full h-10 px-3 text-sm font-medium rounded-lg border transition-colors cursor-pointer ${
                 filterPackage !== "all"
                   ? "border-primary bg-primary/10 text-text-light dark:text-primary font-semibold"
-                  : "border-border-light dark:border-border-dark bg-background-light dark:bg-background-dark text-gray-700 dark:text-gray-300"
+                  : "border-border-light dark:border-border-dark bg-background-light dark:bg-background-dark text-text-light dark:text-text-dark"
               }`}
             >
               <option value="all">Gói tập: Tất cả</option>
@@ -388,11 +373,13 @@ const CustomerList = () => {
           {/* Nút toggle Bộ lọc nâng cao */}
           <button
             type="button"
+            aria-expanded={showAdvancedFilter}
+            aria-controls="customer-advanced-filters"
             onClick={() => setShowAdvancedFilter((prev) => !prev)}
-            className={`flex items-center gap-2 h-10 px-3.5 rounded-xl border text-sm font-medium transition-all cursor-pointer ${
-              showAdvancedFilter || advancedFilterCount > 0
+            className={`customer-filter-control flex items-center gap-2 h-10 px-3.5 rounded-lg border text-sm font-medium transition-colors cursor-pointer ${
+              advancedFilterCount > 0
                 ? "border-primary bg-primary/10 text-text-light dark:text-primary shadow-sm"
-                : "border-border-light dark:border-border-dark bg-background-light dark:bg-background-dark text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5"
+                : "border-border-light dark:border-border-dark bg-background-light dark:bg-background-dark text-text-light dark:text-text-dark hover:bg-gray-100 dark:hover:bg-white/5"
             }`}
           >
             <SlidersHorizontal size={16} />
@@ -407,7 +394,7 @@ const CustomerList = () => {
 
         {/* Panel Secondary Filters (mở ra khi click Bộ lọc nâng cao) */}
         {showAdvancedFilter && (
-          <div className="p-4 bg-background-light dark:bg-background-dark/50 rounded-xl border border-border-light dark:border-border-dark grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 animate-in fade-in duration-150">
+          <div id="customer-advanced-filters" className="p-4 bg-background-light dark:bg-background-dark/50 rounded-xl border border-border-light dark:border-border-dark grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 animate-in fade-in duration-150">
             <div>
               <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-400 mb-1">
                 Thanh toán
@@ -417,7 +404,8 @@ const CustomerList = () => {
                 onChange={(e) => setFilterPayment(e.target.value)}
                 className="w-full h-9 px-3 text-xs rounded-xl border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark text-text-light dark:text-text-dark font-medium"
               >
-                <option value="all">Tất cả hình thức</option>
+                <option value="attention">Chưa hoàn tất (cọc / chưa thanh toán)</option>
+              <option value="all">Tất cả hình thức</option>
                 <option value="paid">Đã thanh toán đủ</option>
                 <option value="deposit">Đặt cọc</option>
               </select>
@@ -535,7 +523,7 @@ const CustomerList = () => {
 
             {filterPayment !== "all" && (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold bg-blue-500/15 text-blue-700 dark:text-blue-300">
-                Thanh toán: {filterPayment === "paid" ? "Đã thanh toán" : "Đặt cọc"}
+                Thanh toán: {({ paid: "Đã thanh toán", deposit: "Đặt cọc", unpaid: "Chưa thanh toán", attention: "Chưa hoàn tất" })[filterPayment] || filterPayment}
                 <button
                   onClick={() => setFilterPayment("all")}
                   className="hover:text-red-500 ml-0.5 cursor-pointer"
@@ -595,16 +583,24 @@ const CustomerList = () => {
         )}
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-border-light bg-surface-light dark:border-border-dark dark:bg-surface-dark">
-        <table className="w-full text-left">
-          <thead className="border-b border-border-light bg-background-light text-xs font-medium text-text-muted-light dark:border-border-dark dark:bg-background-dark dark:text-text-muted-dark">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[760px] table-fixed text-left">
+          <colgroup>
+            <col className="w-16" />
+            <col />
+            <col className="w-[17%]" />
+            <col className="w-[23%]" />
+            <col className="w-[21%]" />
+            {canManageCustomers && <col className="w-28" />}
+          </colgroup>
+          <thead className="app-table-header border-b border-border-light bg-background-light text-xs text-text-secondary-light dark:border-border-dark dark:bg-background-dark dark:text-text-secondary-dark [&_th]:h-11 [&_th]:py-2 [&_th]:font-medium">
             <tr>
-              <th className="p-4 w-[5%]"></th>
-              <th className="p-4 pl-8 w-[25%]">Hội viên</th>
-              <th className="p-4 w-[15%]">Số điện thoại</th>
-              <th className="p-4 pl-8 w-[20%]">Gói tập</th>
-              <th className="p-4 w-[20%]">Trạng thái</th>
-              {canManageCustomers && <th className="p-4 text-right w-[15%]">Thao tác</th>}
+              <th scope="col" aria-label="Ảnh hội viên" className="w-14 px-4"></th>
+              <th scope="col" className="p-4 pl-3">Hội viên</th>
+              <th scope="col" className="p-4">Số điện thoại</th>
+              <th scope="col" className="p-4 pl-8">Gói tập</th>
+              <th scope="col" className="p-4">Trạng thái</th>
+              {canManageCustomers && <th scope="col" className="p-4 text-right">Thao tác</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-border-light dark:divide-border-dark font-display">
@@ -632,7 +628,7 @@ const CustomerList = () => {
                           )}
                        </div>
                     </td>
-                    <td className="p-4 pl-8">
+                    <td className="p-4 pl-3">
                         <div className="text-sm font-medium text-text-light dark:text-text-dark">{c.name}</div>
                         <div className="text-xs text-subtle-light dark:text-subtle-dark font-normal mt-0.5">{c.code}</div>
                     </td>
@@ -644,17 +640,7 @@ const CustomerList = () => {
                     </td>
                     <td className="p-4">
                       <span
-                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
-                          st.status === "active"
-                            ? "bg-green-50 text-green-700 border-green-200"
-                            : st.status === "frozen"
-                            ? "bg-purple-50 text-purple-700 border-purple-200"
-                            : st.status === "expiring" 
-                            ? "bg-yellow-50 text-yellow-700 border-yellow-200" 
-                            : st.status === "not_activated"
-                            ? "bg-sky-50 text-sky-700 border-sky-200"
-                            : "bg-red-50 text-red-700 border-red-200"
-                        }`}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${st.color}`}
                       >
                         <span className={`w-1.5 h-1.5 rounded-full ${
                              st.status === "active" ? "bg-green-500" 
@@ -733,6 +719,8 @@ const CustomerList = () => {
             </div>
         </div>
       </div>
+
+      </section>
 
       {/* Edit/Add Modal */}
       {showEditModal && Array.isArray(packages) && (

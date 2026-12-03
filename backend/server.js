@@ -191,6 +191,8 @@ const startServer = async () => {
   await cacheService.waitForReady();
   const startExpirationCron = require("./jobs/expirationCron");
   const { startTransferPendingWatcher } = require("./jobs/transferPendingWatcher");
+  require("./jobs/dailyTeamTasksCron")();
+  require("./jobs/inventoryShadowCron")();
   startExpirationCron();
   startTransferPendingWatcher();
 

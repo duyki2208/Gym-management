@@ -6,6 +6,7 @@ import { Plus, Download, Search, Edit, Trash2, Package, PlusCircle, PackageSearc
 import { useConfirm } from '../context/ConfirmContext';
 import { getIconTone } from '../utils/iconTone';
 import PageHeader from '../components/common/PageHeader';
+import InventoryLedgerPanel from '../components/store/InventoryLedgerPanel';
 
 const ProductList = () => {
   const [products, setProducts] = useState([]);
@@ -52,17 +53,17 @@ const ProductList = () => {
 
   const handleDelete = async (id) => {
     const isConfirmed = await confirm({
-      title: "Xóa sản phẩm",
-      message: "Bạn có chắc chắn muốn xóa sản phẩm này không?",
+      title: "Ngừng kinh doanh sản phẩm",
+      message: "Ngừng bán sản phẩm này? Lịch sử và các đơn đang xử lý vẫn được giữ.",
       type: "danger"
     });
     if (isConfirmed) {
       try {
         await productService.delete(id);
-        toast.success('Đã xóa sản phẩm thành công');
+        toast.success('Đã ngừng kinh doanh sản phẩm');
         fetchProducts();
       } catch {
-        toast.error('Không thể xóa sản phẩm');
+        toast.error('Không thể ngừng kinh doanh sản phẩm');
       }
     }
   };
@@ -92,6 +93,7 @@ const ProductList = () => {
         )}
       />
 
+      <InventoryLedgerPanel onChange={fetchProducts} />
       {/* Filter & Search Bar */}
       <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border-light bg-surface-light p-3 dark:border-border-dark dark:bg-surface-dark">
         <div className="relative flex-1 min-w-[240px] max-w-md">

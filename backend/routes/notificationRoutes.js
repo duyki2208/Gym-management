@@ -1,3 +1,4 @@
+const { presentNotificationState } = require('../services/notificationStateService');
 const express = require("express");
 const Customer = require("../models/Customer");
 const TeamTask = require("../models/TeamTask");
@@ -21,6 +22,9 @@ const {
 } = require("../middleware/secureUpload");
 const { sendCustomEmailWithAttachment } = require("../utils/emailService");
 const { sendZaloNotification } = require("../utils/zaloService");
+const { loadSaleSuggestions } = require("../services/saleSuggestionService");
+const CheckIn = require("../models/CheckIn");
+const Package = require("../models/Package");
 const { buildNotificationFeed } = require("../services/notificationFeedService");
 const {
   NotificationBroadcastError,
@@ -36,8 +40,10 @@ const upload = createMemoryUpload({
 
 const getNotificationModels = (req) => ({
   ...(req.models || {}),
+  User: req.models?.User || require("../models/User"),
   Customer: req.models?.Customer || Customer,
   TeamTask: req.models?.TeamTask || TeamTask,
+  DailyTaskTemplate: req.models?.DailyTaskTemplate || require("../models/DailyTaskTemplate"),
   Product: req.models?.Product || Product,
   Setting: req.models?.Setting || Setting,
   KPITarget: req.models?.KPITarget || KPITarget,
@@ -45,6 +51,8 @@ const getNotificationModels = (req) => ({
   WorkoutSession: req.models?.WorkoutSession || WorkoutSession,
   Transaction: req.models?.Transaction || Transaction,
   CustomerPackage: req.models?.CustomerPackage || CustomerPackage,
+  CheckIn: req.models?.CheckIn || CheckIn,
+  Package: req.models?.Package || Package,
 });
 
 const resolveNotificationCapabilities = async (req) => {
@@ -55,10 +63,20 @@ const resolveNotificationCapabilities = async (req) => {
     canReadTeamTasks: has(PERMISSIONS.TEAM_TASK_READ),
     canReadInventory: has(PERMISSIONS.INVENTORY_READ),
     canReadReports: has(PERMISSIONS.REPORT_READ_ALL),
+    canReadTeamKpi: has(PERMISSIONS.KPI_READ_ALL),
     canReadCommissions: has(PERMISSIONS.COMMISSION_READ),
     canReadAllCommissions: has(PERMISSIONS.COMMISSION_READ_ALL),
   };
 };
+
+router.get('/sale-suggestions', protect, requirePermission(PERMISSIONS.CUSTOMER_READ), async (req, res) => {
+  try {
+    res.json({ suggestions: await loadSaleSuggestions({ models: getNotificationModels(req), user: req.user }) });
+  } catch (error) {
+    console.error('Lỗi gợi ý chăm sóc:', error);
+    res.status(500).json({ message: 'Không thể tải gợi ý chăm sóc khách hàng.' });
+  }
+});
 
 router.get(
   "/",
@@ -67,17 +85,52 @@ router.get(
   async (req, res) => {
     try {
       const capabilities = await resolveNotificationCapabilities(req);
-      return res.json(await buildNotificationFeed({
-        models: getNotificationModels(req),
-        user: req.user,
-        capabilities,
-      }));
+      const models = getNotificationModels(req);
+      const [feed, viewer] = await Promise.all([
+        buildNotificationFeed({ models, user: req.user, capabilities }),
+        models.User.findById(req.user._id).select('+notificationReadAt +notificationHiddenAt').lean(),
+      ]);
+      return res.json(presentNotificationState(feed, viewer?.notificationReadAt, viewer?.notificationHiddenAt));
     } catch (error) {
       console.error("Lỗi lấy notifications:", error);
       return res.status(500).json({ message: error.message });
     }
   }
 );
+
+router.post('/read', protect, requirePermission(PERMISSIONS.NOTIFICATION_READ), async (req, res) => {
+  try {
+    const keys = req.body.keys;
+    if (!Array.isArray(keys) || keys.length > 100 || keys.some(key => typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key))) {
+      return res.status(400).json({ message: 'Danh sách thông báo không hợp lệ.' });
+    }
+    const models = getNotificationModels(req);
+    const capabilities = await resolveNotificationCapabilities(req);
+    const feed = presentNotificationState(await buildNotificationFeed({ models, user: req.user, capabilities }));
+    const visible = new Set(feed.notifications.map(item => item.key));
+    const now = new Date();
+    const updates = Object.fromEntries(keys.filter(key => visible.has(key)).map(key => [`notificationReadAt.${key}`, now]));
+    if (Object.keys(updates).length) await models.User.updateOne({ _id: req.user._id }, { $set: updates });
+    return res.json({ success: true });
+  } catch (error) { return res.status(500).json({ message: 'Không thể cập nhật trạng thái đã đọc.' }); }
+});
+
+router.post('/hide', protect, requirePermission(PERMISSIONS.NOTIFICATION_READ), async (req, res) => {
+  try {
+    const keys = req.body.keys;
+    if (!Array.isArray(keys) || keys.length > 100 || keys.some(key => typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key))) {
+      return res.status(400).json({ message: 'Danh sách thông báo không hợp lệ.' });
+    }
+    const models = getNotificationModels(req);
+    const capabilities = await resolveNotificationCapabilities(req);
+    const feed = presentNotificationState(await buildNotificationFeed({ models, user: req.user, capabilities }));
+    const visible = new Set(feed.notifications.map(item => item.key));
+    const now = new Date();
+    const updates = Object.fromEntries(keys.filter(key => visible.has(key)).map(key => [`notificationHiddenAt.${key}`, now]));
+    if (Object.keys(updates).length) await models.User.updateOne({ _id: req.user._id }, { $set: updates });
+    return res.json({ success: true });
+  } catch (error) { return res.status(500).json({ message: 'Không thể ẩn thông báo.' }); }
+});
 
 router.post(
   "/send-manual",

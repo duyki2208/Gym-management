@@ -103,7 +103,7 @@ describe("notification services", () => {
     };
     const result = await buildNotificationFeed({
       models: { Customer },
-      user: { _id: "admin-1", role: "admin" },
+      user: { _id: "sm-1", role: "sm" },
       capabilities: {
         canReadCustomers: true,
         canReadTeamTasks: false,
@@ -120,6 +120,22 @@ describe("notification services", () => {
       type: "expiring_customer",
       severity: "high",
     });
+  });
+
+  test("expiry feed reads active contracts rather than the customer's projected package", async () => {
+    const query = queryResult([{ _id: 'contract-1', packageName: 'Member',
+      endDate: new Date('2026-09-26T00:00:00Z'),
+      customer: { _id: 'member-1', name: 'Lan', code: 'KH001', phone: '0900000000' } }]);
+    query.populate = jest.fn(() => query);
+    const CustomerPackage = { find: jest.fn(() => query) };
+    const Customer = { find: jest.fn() };
+    const result = await buildNotificationFeed({
+      models: { Customer, CustomerPackage }, user: { role: 'sm' },
+      capabilities: { canReadCustomers: true }, now: new Date('2026-09-24T00:00:00Z'),
+    });
+    expect(Customer.find).not.toHaveBeenCalled();
+    expect(CustomerPackage.find).toHaveBeenCalledWith(expect.objectContaining({ status: 'active' }));
+    expect(result.notifications[0]).toMatchObject({ id: 'contract-1', customerId: 'member-1', type: 'expiring_customer' });
   });
 
   test("commission visibility is permission-driven and shift times preserve overnight ordering", () => {

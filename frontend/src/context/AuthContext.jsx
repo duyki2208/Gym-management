@@ -46,6 +46,23 @@ export const AuthProvider = ({ children }) => {
     return () => window.removeEventListener("auth-session-updated", updateSession);
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      if (!authService.getToken() || document.visibilityState === 'hidden') return;
+      const savedId = authService.getCurrentUser()?._id;
+      try {
+        const sessionUser = await authService.getSession();
+        if (active && sessionUser && authService.getToken() && authService.getCurrentUser()?._id === savedId) {
+          setUser(previous => JSON.stringify(previous) === JSON.stringify(sessionUser) ? previous : sessionUser);
+        }
+      } catch { /* Keep the existing session on transient network errors. */ }
+    };
+    window.addEventListener('focus', refresh);
+    const timer = window.setInterval(refresh, 60000);
+    return () => { active = false; window.removeEventListener('focus', refresh); window.clearInterval(timer); };
+  }, []);
+
   const login = async (facilityKey, username, password) => {
     try {
       const userData = await authService.login(facilityKey, username, password);

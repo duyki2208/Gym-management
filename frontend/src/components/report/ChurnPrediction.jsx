@@ -134,7 +134,7 @@ const ChurnPrediction = () => {
 
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse text-sm">
-          <thead>
+          <thead className="app-table-header">
             <tr className="border-b border-border-light dark:border-border-dark bg-background-light dark:bg-surface-dark/80 text-xs font-semibold tracking-wide text-text-light dark:text-text-dark">
               <th className="p-4">Khách hàng</th>
               <th className="p-4">Mức độ nguy cơ</th>

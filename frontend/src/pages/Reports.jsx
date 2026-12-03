@@ -833,7 +833,7 @@ const Reports = () => {
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-sm">
-                  <thead>
+                  <thead className="app-table-header">
                     <tr className="border-b border-border-light dark:border-border-dark bg-background-light dark:bg-surface-dark/80 text-xs font-semibold tracking-wide text-text-light dark:text-text-dark">
                       <th className="p-4">Nhân viên</th>
                       <th className="p-4">Chức vụ</th>
@@ -970,7 +970,7 @@ const Reports = () => {
                   
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-sm">
-                      <thead>
+                      <thead className="app-table-header">
                         <tr className="border-b border-border-light dark:border-border-dark bg-background-light dark:bg-surface-dark/80 text-xs font-semibold tracking-wide text-text-light dark:text-text-dark">
                           <th className="p-4">Huấn luyện viên</th>
                           <th className="p-4">Vai trò</th>
@@ -1214,7 +1214,7 @@ const Reports = () => {
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse text-sm">
-                        <thead>
+                        <thead className="app-table-header">
                           <tr className="border-b border-border-light dark:border-border-dark bg-background-light dark:bg-surface-dark/80 text-xs font-semibold tracking-wide text-text-light dark:text-text-dark">
                             <th className="p-4">Khách hàng</th>
                             <th className="p-4">Mã KH</th>
@@ -1291,7 +1291,7 @@ const Reports = () => {
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-sm">
-                      <thead>
+                      <thead className="app-table-header">
                         <tr className="border-b border-border-light dark:border-border-dark bg-background-light dark:bg-surface-dark/80 text-xs font-semibold tracking-wide text-text-light dark:text-text-dark">
                           <th className="p-4">Khách hàng</th>
                           <th className="p-4">Số điện thoại</th>
@@ -1555,7 +1555,7 @@ const Reports = () => {
             
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
-                <thead>
+                <thead className="app-table-header">
                   <tr className="border-b border-border-light dark:border-border-dark bg-background-light dark:bg-surface-dark/80 text-xs font-semibold tracking-wide text-text-light dark:text-text-dark">
                     <th className="p-4">Mã SP</th>
                     <th className="p-4">Tên sản phẩm</th>
@@ -1697,7 +1697,7 @@ const Reports = () => {
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
-                      <thead>
+                      <thead className="app-table-header">
                         <tr className="border-b border-border-light dark:border-border-dark bg-background-light dark:bg-surface-dark/80 text-xs font-semibold tracking-wide text-text-light dark:text-text-dark">
                           <th className="p-3.5">Nhân viên sale</th>
                           <th className="p-3.5 text-center">Tổng lead</th>
@@ -1811,7 +1811,7 @@ const Reports = () => {
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
-                      <thead>
+                      <thead className="app-table-header">
                         <tr className="border-b border-border-light dark:border-border-dark bg-background-light dark:bg-surface-dark/80 text-xs font-semibold tracking-wide text-text-light dark:text-text-dark">
                           <th className="p-3.5">Trạng thái</th>
                           <th className="p-3.5 text-center">Số lượng</th>

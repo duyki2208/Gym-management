@@ -86,8 +86,9 @@ const Packages = () => {
         ) : null}
       />
 
+      <section className="rounded-lg border border-border-light bg-surface-light dark:border-border-dark dark:bg-surface-dark">
       {/* Search Bar */}
-      <div className="flex items-center gap-3 rounded-lg border border-border-light bg-surface-light p-3 dark:border-border-dark dark:bg-surface-dark">
+      <div className="flex items-center gap-3 border-b border-border-light p-4 dark:border-border-dark">
         <div className="relative flex-1 max-w-md">
           <Search size={18} className="absolute left-3.5 top-3 text-gray-400" />
           <input
@@ -103,9 +104,9 @@ const Packages = () => {
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-border-light bg-surface-light dark:border-border-dark dark:bg-surface-dark">
+      <div className="overflow-hidden">
         <table className="w-full text-left">
-          <thead className="border-b border-border-light bg-background-light text-xs font-medium text-text-muted-light dark:border-border-dark dark:bg-background-dark dark:text-text-muted-dark">
+          <thead className="app-table-header border-b border-border-light bg-background-light text-xs font-medium text-text-muted-light dark:border-border-dark dark:bg-background-dark dark:text-text-muted-dark">
             <tr>
               <th className="px-6 py-3">Tên gói</th>
               <th className="px-6 py-3">Phân loại</th>
@@ -171,6 +172,7 @@ const Packages = () => {
           </tbody>
         </table>
       </div>
+      </section>
       {modal && (
         <PackageModal
           pkg={edit}

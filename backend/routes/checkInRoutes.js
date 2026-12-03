@@ -26,6 +26,16 @@ router.get(
   checkInController.getCheckInList
 );
 
+// Minimal PT roster for entry confirmation, independent of staff-account management access.
+router.get('/trainers', protect, requirePermission(PERMISSIONS.CHECKIN_USE),
+  requirePermission(PERMISSIONS.WORKOUT_DEDUCT), async (req, res) => {
+    try {
+      const trainers = await req.models.User.find({ role: { $in: ['pt', 'pm'] }, isActive: true })
+        .select('fullName username role').sort({ fullName: 1 }).maxTimeMS(10000).lean();
+      res.json({ trainers });
+    } catch { res.status(500).json({ message: 'Không thể tải danh sách PT.' }); }
+  });
+
 // Lịch sử check-in (có phân trang)
 router.get(
   "/",

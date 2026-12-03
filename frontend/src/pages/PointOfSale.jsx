@@ -4,9 +4,13 @@ import { customerService } from '../services/customerService';
 import toast from 'react-hot-toast';
 import { Search, ShoppingCart, Trash2, Plus, Minus, CreditCard, Banknote, User, Package, QrCode, CheckCircle, Loader2, AlertTriangle } from 'lucide-react';
 import { getIconColor } from '../utils/iconTone';
+import PosShiftSelector from '../components/store/PosShiftSelector';
 
 const PointOfSale = ({ onFinish, onClose }) => {
   const checkoutPending = useRef(false);
+  const [selectedShift, setSelectedShift] = useState('');
+  const [outsideReason, setOutsideReason] = useState('');
+  const [outsideCounter, setOutsideCounter] = useState('');
   const checkoutAttempt = useRef(null);
   const [products, setProducts] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -85,6 +89,8 @@ const PointOfSale = ({ onFinish, onClose }) => {
 
   const handleCheckout = async (paymentMethod) => {
      if (cart.length === 0) return toast.error("Giỏ hàng trống!");
+     if (!selectedShift) return toast.error("Chọn ca tạo đơn hoặc khai báo ngoài ca trước khi thanh toán.");
+     if (selectedShift === 'outside' && !outsideReason.trim()) return toast.error("Cần lý do cho giao dịch ngoài ca.");
 
      let custId = null;
      if (!isWalkIn) {
@@ -96,6 +102,7 @@ const PointOfSale = ({ onFinish, onClose }) => {
      checkoutPending.current = true;
      try {
          const payload = {
+             ...(selectedShift === 'outside' ? { outsideReason: outsideReason.trim(), ...(outsideCounter ? { counterId: outsideCounter } : {}) } : { shiftId: selectedShift }),
              customerId: custId,
              paymentMethod,
              details: cart.map(c => ({ product: c.product._id, quantity: c.quantity }))
@@ -197,10 +204,11 @@ const PointOfSale = ({ onFinish, onClose }) => {
            </button>
         </div>
       )}
+      <PosShiftSelector value={selectedShift} onChange={setSelectedShift} outsideReason={outsideReason} onReasonChange={setOutsideReason} counterId={outsideCounter} onCounterChange={setOutsideCounter} />
       <div className={`grid min-h-[520px] grid-cols-1 gap-4 lg:grid-cols-3 ${onClose ? 'h-[calc(100vh-280px)]' : 'h-[calc(100vh-230px)]'}`}>
          {/* Left Side: Product Grid */}
-         <div className="flex h-full flex-col overflow-hidden rounded-lg border border-border-light bg-surface-light dark:border-border-dark dark:bg-surface-dark lg:col-span-2">
-            <div className="flex gap-4 border-b border-border-light p-4 dark:border-border-dark">
+         <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border-light bg-surface-light dark:border-border-dark dark:bg-surface-dark lg:col-span-2">
+            <div className="flex flex-col gap-3 border-b border-border-light p-4 sm:flex-row dark:border-border-dark">
                <div className="relative flex-1">
                    <Search className="absolute left-3 top-3 text-subtle-light dark:text-subtle-dark" size={18} />
                    <input
@@ -230,28 +238,30 @@ const PointOfSale = ({ onFinish, onClose }) => {
                </select>
             </div>
 
-            <div className="grid flex-1 grid-cols-2 gap-px overflow-y-auto bg-border-light custom-scrollbar dark:bg-border-dark lg:grid-cols-4">
+            <div className="grid min-h-0 flex-1 content-start grid-cols-2 gap-3 overflow-y-auto p-4 custom-scrollbar sm:grid-cols-3 xl:grid-cols-4">
                 {filteredProducts.map(p => (
-                   <div
+                   <button
+                      type="button"
                       key={p._id}
+                      disabled={p.stockQuantity <= 0}
                       onClick={() => addToCart(p)}
-                      className={`group relative flex aspect-square flex-col justify-between overflow-hidden bg-surface-light p-3 text-left transition-colors dark:bg-surface-dark ${p.stockQuantity <= 0 ? 'cursor-not-allowed opacity-50 grayscale' : 'cursor-pointer hover:bg-background-light dark:hover:bg-background-dark'}`}
+                      className={`group relative flex min-w-0 flex-col gap-3 rounded-xl border border-border-light bg-surface-light p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 dark:border-border-dark dark:bg-surface-dark ${p.stockQuantity <= 0 ? 'cursor-not-allowed opacity-50 grayscale' : 'cursor-pointer hover:border-primary/50 hover:bg-background-light/60 dark:hover:bg-white/[0.03]'}`}
                    >
-                       <div className="absolute top-2 right-2 z-10 bg-surface-light/90 dark:bg-surface-dark/90 backdrop-blur-xs px-2 py-0.5 rounded-md text-[10px] font-bold border border-border-light dark:border-border-dark text-subtle-light dark:text-subtle-dark">
+                       <div className="absolute top-5 right-5 z-10 bg-surface-light/90 dark:bg-surface-dark/90 px-2 py-1 rounded-full text-[10px] font-medium text-subtle-light dark:text-subtle-dark">
                           Kho: {p.stockQuantity}
                        </div>
-                       <div className="flex-1 w-full bg-background-light dark:bg-background-dark rounded-lg flex items-center justify-center overflow-hidden mb-2 relative">
+                       <div className="aspect-[4/3] w-full shrink-0 bg-background-light dark:bg-background-dark rounded-lg flex items-center justify-center overflow-hidden relative">
                           {p.imageUrl ? (
-                             <img src={p.imageUrl} alt={p.name} className="object-cover h-full w-full group-hover:scale-105 transition-transform duration-300" />
+                             <img src={p.imageUrl} alt={p.name} className="object-cover h-full w-full " />
                           ) : (
-                             <Package className="text-subtle-light dark:text-subtle-dark group-hover:scale-110 transition-transform duration-300" size={36}/>
+                             <Package className="text-subtle-light dark:text-subtle-dark " size={36}/>
                           )}
                        </div>
                        <div>
-                          <p className="font-bold text-text-light dark:text-text-dark text-xs sm:text-sm line-clamp-1">{p.name}</p>
-                          <p className="font-semibold text-primary text-xs sm:text-sm mt-0.5">{p.sellPrice.toLocaleString()} đ</p>
+                          <p className="font-medium text-text-light dark:text-text-dark text-xs sm:text-sm line-clamp-2">{p.name}</p>
+                          <p className="font-semibold tabular-nums text-positive-light dark:text-primary text-xs sm:text-sm mt-1">{p.sellPrice.toLocaleString()} đ</p>
                        </div>
-                   </div>
+                   </button>
                 ))}
             </div>
          </div>

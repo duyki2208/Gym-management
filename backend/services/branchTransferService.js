@@ -132,6 +132,7 @@ const transferBranch = async ({ sourceModels, centralModels, getTargetModels, so
       }
       const targetPackage = await createOne(targetModels.CustomerPackage, {
         customer: targetCustomer._id, packageName: pkg.packageName, category: pkg.category,
+        packageKind: pkg.packageKind || (pkg.trainer || pkg.remainingSessions > 0 ? "session" : "monthly"),
         startDate: now, endDate: pkg.endDate, price: pkg.price, contractCode: `TR-${pkg.contractCode}`,
         packageNote: `Chuyển nhượng từ chi nhánh ${sourceCode}. ${input.note}`.trim(),
         remainingSessions: pkg.remainingSessions, status: "active", transferStatus: "none", branchTransferredFrom: sourceCode,

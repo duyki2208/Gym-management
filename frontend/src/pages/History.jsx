@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CalendarRange, Calendar, ChevronDown, Search, History as HistoryIcon, UserPlus, Users, DollarSign, QrCode } from "lucide-react";
-import StatCard from "../components/common/StatCard";
+import { CalendarRange, Calendar, ChevronDown, Search, History as HistoryIcon } from "lucide-react";
+import { ReportMetricCell, ReportMetricStrip } from "../components/reports/ReportPrimitives";
+import { useAuth } from "../context/AuthContext";
+import { vietnamTodayRange } from "../utils/dashboardInteractions";
 import PageHeader from "../components/common/PageHeader";
 // Import từ file service vừa tạo
 import { customerService, checkInService } from "../services/customerService";
@@ -15,7 +17,6 @@ import {
   Cell,
 } from "recharts";
 import {
-  format,
   startOfWeek,
   startOfMonth,
   endOfMonth,
@@ -25,14 +26,16 @@ import {
   endOfDay,
   subDays,
 } from "date-fns";
-import { vi } from "date-fns/locale";
 
 const THEME = {
   primary: "#13ec80",
 };
 
 const History = () => {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { hasPermission } = useAuth();
+  const canReadSummary = hasPermission('report.read_all');
+  const canReadCustomers = hasPermission('customer.read');
   const [rawCustomers, setRawCustomers] = useState([]);
   const [rawCheckins, setRawCheckins] = useState([]);
   const [activeMembersCount, setActiveMembersCount] = useState(0);
@@ -40,7 +43,9 @@ const History = () => {
   const [chartReady, setChartReady] = useState(false);
 
   const [search, setSearch] = useState("");
-  const [filterType, setFilterType] = useState(searchParams.get("filter") || "this_week");
+  const filterType = searchParams.get('filter') || 'this_week';
+  const setFilterType = value => setSearchParams(previous => { const next = new URLSearchParams(previous); next.set('filter', value); return next; });
+  const [loadError, setLoadError] = useState('');
   const customRange = useMemo(() => ({
     start: searchParams.get("start") || "",
     end: searchParams.get("end") || "",
@@ -70,47 +75,17 @@ const History = () => {
     }
   }, [loading]);
 
-  // Gọi dữ liệu từ Service
-  useEffect(() => {
-    const fetchData = async () => {
-      setLoading(true);
-      try {
-        const [customersData, checkinsData, summaryData] = await Promise.all([
-          customerService.getAll({ limit: 10000 }), // Lấy tất cả khách hàng (giới hạn lớn) để lọc client-side
-          checkInService.getAll(),
-          reportService.getSummary(),
-        ]);
-        
-        // Handle response format from updated getAll (object with customers array)
-        const customers = customersData.customers || (Array.isArray(customersData) ? customersData : []);
-        setRawCustomers(customers);
-        
-        setRawCheckins(Array.isArray(checkinsData) ? checkinsData : []);
-        if (summaryData) {
-          setActiveMembersCount(summaryData.activeMembers || 0);
-        }
-      } catch (error) {
-        console.error("Lỗi tải dữ liệu:", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchData();
-  }, []);
-
   // --- Logic tính toán giữ nguyên ---
   const dateRange = useMemo(() => {
     const now = new Date();
     let start, end;
     switch (filterType) {
       case "today":
-        start = startOfDay(now);
-        end = endOfDay(now);
+        ({ start, end } = vietnamTodayRange(now));
         break;
       case "yesterday": {
         const y = subDays(now, 1);
-        start = startOfDay(y);
-        end = endOfDay(y);
+        ({ start, end } = vietnamTodayRange(y));
         break;
       }
       case "this_week":
@@ -140,6 +115,39 @@ const History = () => {
     return { start, end };
   }, [filterType, customRange]);
 
+  // Gọi dữ liệu từ Service
+  useEffect(() => {
+    let active = true;
+    const fetchData = async () => {
+      setLoading(true);
+      setLoadError('');
+      try {
+        const [customersData, checkinsData, summaryData] = await Promise.all([
+          canReadCustomers ? customerService.getAll({ limit: 10000 }) : Promise.resolve([]), // Lấy tất cả khách hàng (giới hạn lớn) để lọc client-side
+          checkInService.getAll({ start: dateRange.start?.toISOString(), end: dateRange.end?.toISOString() }),
+          canReadSummary ? reportService.getSummary() : Promise.resolve(null),
+        ]);
+
+        // Handle response format from updated getAll (object with customers array)
+        if (!active) return;
+        const customers = customersData.customers || (Array.isArray(customersData) ? customersData : []);
+        setRawCustomers(customers);
+
+        setRawCheckins(Array.isArray(checkinsData) ? checkinsData : []);
+        if (summaryData) {
+          setActiveMembersCount(summaryData.activeMembers || 0);
+        }
+      } catch (error) {
+        if (active) setLoadError(error.message || "Không thể tải lịch sử check-in.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    fetchData();
+    return () => { active = false; };
+  }, [dateRange, canReadSummary, canReadCustomers]);
+
+
   const filteredCheckins = useMemo(() => {
     if (!dateRange.start || !dateRange.end) return rawCheckins;
     return rawCheckins.filter((c) => {
@@ -168,7 +176,7 @@ const History = () => {
     });
 
     const periodCheckins = filteredCheckins.length;
-    
+
     // Revenue from new registrations in period
     const revenue = newCustomersInPeriod.reduce((sum, c) => sum + (Number(c.price) || 0), 0);
 
@@ -185,19 +193,20 @@ const History = () => {
     const hours = Array(24).fill(0);
     filteredCheckins.forEach((c) => {
       try {
-        const h = new Date(c.time).getHours();
+        const h = (new Date(c.time).getUTCHours() + 7) % 24;
         if (!isNaN(h)) hours[h]++;
       } catch {
         return;
       }
     });
-    return hours
+    const visibleHours = hours.slice(5, 22);
+    const peakVisitors = Math.max(...visibleHours);
+    return visibleHours
       .map((count, hour) => ({
-        hour: `${hour}h`,
+        hour: `${hour + 5}h`,
         visitors: count,
-        isPeak: count === Math.max(...hours) && count > 0,
-      }))
-      .filter((_, i) => i >= 6 && i <= 22);
+        isPeak: count === peakVisitors && count > 0,
+      }));
   }, [filteredCheckins]);
 
   // UI Components Helper
@@ -207,7 +216,7 @@ const History = () => {
       : val.toLocaleString("vi-VN");
   const formatDateTime = (isoString) => {
     try {
-      return format(new Date(isoString), "dd/MM/yyyy HH:mm", { locale: vi });
+      return new Date(isoString).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
     } catch {
       return "...";
     }
@@ -232,6 +241,7 @@ const History = () => {
       className="space-y-5 animate-fade-in font-display pb-10"
       ref={dropdownRef}
     >
+      {loadError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300">{loadError}</p>}
       <PageHeader
         meta="Vận hành"
         title="Lịch sử check-in"
@@ -252,13 +262,13 @@ const History = () => {
               <ChevronDown size={16} />
             </button>
             {activeDropdown === "week" && (
-              <div className="absolute top-full mt-2 right-0 w-48 bg-white dark:bg-gray-800 rounded-xl shadow-xl z-20 border border-border-light dark:border-border-dark overflow-hidden py-1 text-gray-800 dark:text-gray-200">
+              <div className="absolute top-full mt-2 right-0 w-48 bg-surface-light dark:bg-surface-dark rounded-lg shadow-lg z-20 border border-border-light dark:border-border-dark overflow-hidden py-1 text-text-light dark:text-text-dark">
                 <button
                   onClick={() => {
                     setFilterType("today");
                     setActiveDropdown(null);
                   }}
-                  className="w-full text-left px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-white/5 text-xs font-bold"
+                  className="w-full text-left px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-white/5 text-sm font-medium"
                 >
                   Hôm nay
                 </button>
@@ -267,7 +277,7 @@ const History = () => {
                     setFilterType("yesterday");
                     setActiveDropdown(null);
                   }}
-                  className="w-full text-left px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-white/5 text-xs font-bold"
+                  className="w-full text-left px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-white/5 text-sm font-medium"
                 >
                   Hôm qua
                 </button>
@@ -276,7 +286,7 @@ const History = () => {
                     setFilterType("this_week");
                     setActiveDropdown(null);
                   }}
-                  className="w-full text-left px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-white/5 text-xs font-bold border-t border-border-light dark:border-border-dark"
+                  className="w-full text-left px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-white/5 text-sm font-medium border-t border-border-light dark:border-border-dark"
                 >
                   Tuần này
                 </button>
@@ -296,13 +306,13 @@ const History = () => {
               <ChevronDown size={16} />
             </button>
             {activeDropdown === "month" && (
-              <div className="absolute top-full mt-2 right-0 w-48 bg-white dark:bg-gray-800 rounded-xl shadow-xl z-20 border border-border-light dark:border-border-dark overflow-hidden py-1 text-gray-800 dark:text-gray-200">
+              <div className="absolute top-full mt-2 right-0 w-48 bg-surface-light dark:bg-surface-dark rounded-lg shadow-lg z-20 border border-border-light dark:border-border-dark overflow-hidden py-1 text-text-light dark:text-text-dark">
                 <button
                   onClick={() => {
                     setFilterType("this_month");
                     setActiveDropdown(null);
                   }}
-                  className="w-full text-left px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-white/5 text-xs font-bold"
+                  className="w-full text-left px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-white/5 text-sm font-medium"
                 >
                   Tháng này
                 </button>
@@ -311,7 +321,7 @@ const History = () => {
                     setFilterType("last_month");
                     setActiveDropdown(null);
                   }}
-                  className="w-full text-left px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-white/5 text-xs font-bold border-t border-border-light dark:border-border-dark"
+                  className="w-full text-left px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-white/5 text-sm font-medium border-t border-border-light dark:border-border-dark"
                 >
                   Tháng trước
                 </button>
@@ -322,48 +332,28 @@ const History = () => {
         )}
       />
 
-      {/* Grid Thống kê Chuẩn Hóa */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard
-          label="Khách mới đăng ký"
-          value={stats.totalCustomers}
-          subtitle={`Trong ${getLabel().toLowerCase()}`}
-          icon={UserPlus}
-          color="emerald"
-          loading={loading}
-        />
-        <StatCard
-          label="Khách đang hoạt động"
-          value={stats.activeCustomers}
-          subtitle="Tổng số hiện tại"
-          icon={Users}
-          color="blue"
-          loading={loading}
-        />
-        <StatCard
-          label={`Doanh thu (${getLabel()})`}
-          value={formatCurrency(stats.revenue)}
-          subtitle="Từ khách đăng ký mới"
-          icon={DollarSign}
-          color="primary"
-          loading={loading}
-        />
-        <StatCard
-          label={`Lượt Check-in (${getLabel()})`}
-          value={stats.periodCheckins}
-          subtitle="Lượt ra vào phòng tập"
-          icon={QrCode}
-          color="purple"
-          loading={loading}
-        />
-      </div>
+      <ReportMetricStrip>
+        {[
+          { label: "Khách mới đăng ký", value: stats.totalCustomers, caption: `Trong ${getLabel().toLowerCase()}` },
+          { label: "Khách đang hoạt động", value: stats.activeCustomers, caption: "Tổng số hiện tại" },
+          { label: `Doanh thu (${getLabel()})`, value: formatCurrency(stats.revenue), caption: "Từ khách đăng ký mới" },
+          { label: `Lượt check-in (${getLabel()})`, value: stats.periodCheckins, caption: "Lượt ra vào phòng tập" },
+        ].map((metric) => (
+          <ReportMetricCell key={metric.label}>
+            <p className="text-xs font-medium text-text-light dark:text-text-dark">{metric.label}</p>
+            <p aria-busy={loading} className="mt-2 text-2xl font-semibold tabular-nums text-text-light dark:text-text-dark">{loading ? "…" : metric.value}</p>
+            <p className="mt-1.5 text-xs text-text-muted-light dark:text-text-muted-dark">{metric.caption}</p>
+          </ReportMetricCell>
+        ))}
+      </ReportMetricStrip>
 
       {/* Grid Biểu đồ */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="flex flex-col gap-4 rounded-lg border border-border-light bg-surface-light p-5 dark:border-border-dark dark:bg-surface-dark lg:col-span-3">
-          <p className="text-text-light dark:text-text-dark text-base font-medium">
+        <div className="flex flex-col gap-4 rounded-lg border border-border-light bg-surface-light p-5 sm:p-6 dark:border-border-dark dark:bg-surface-dark lg:col-span-3">
+          <p className="text-text-light dark:text-text-dark text-sm font-semibold">
             Lưu lượng khách theo giờ ({getLabel()})
           </p>
+          <p className="-mt-2 text-xs text-text-muted-light dark:text-text-muted-dark">Khung giờ 5h – 21h · Cột nổi bật là giờ có nhiều lượt check-in nhất</p>
           <div
             ref={chartContainerRef}
             className="w-full"
@@ -377,22 +367,24 @@ const History = () => {
               <ResponsiveContainer width="100%" height={300} minWidth={1}>
                 <BarChart
                   data={peakHourData}
-                  barSize={50}
+                  maxBarSize={40}
                   margin={{ top: 5, right: 5, left: 5, bottom: 5 }}
                 >
                   <XAxis
                     dataKey="hour"
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: "#4c9a73", fontSize: 12 }}
+                    tick={{ fill: "currentColor", fontSize: 12 }}
+                    className="text-text-muted-light dark:text-text-muted-dark"
+                    minTickGap={8}
+                    interval="preserveStartEnd"
                     dy={10}
                   />
                   <RechartsTooltip
                     cursor={{ fill: "transparent" }}
-                    contentStyle={{
-                      backgroundColor: "#fff",
-                      borderRadius: "8px",
-                    }}
+                    formatter={(value) => [`${value} lượt`, "Check-in"]}
+                    contentStyle={{ borderRadius: "8px" }}
+                    wrapperClassName="!bg-surface-light dark:!bg-surface-dark !text-text-light dark:!text-text-dark [&_.recharts-default-tooltip]:!bg-inherit [&_.recharts-default-tooltip]:!border-border-light dark:[&_.recharts-default-tooltip]:!border-border-dark [&_.recharts-tooltip-label]:!text-inherit"
                   />
                   <Bar dataKey="visitors" radius={[4, 4, 0, 0]}>
                     {peakHourData.map((entry, index) => (
@@ -417,8 +409,8 @@ const History = () => {
 
       {/* Bảng Lịch sử */}
       <div className="overflow-hidden rounded-lg border border-border-light bg-surface-light dark:border-border-dark dark:bg-surface-dark">
-        <div className="flex flex-col items-center justify-between gap-4 border-b border-border-light p-4 dark:border-border-dark sm:flex-row">
-          <h3 className="text-base font-semibold text-text-light dark:text-text-dark">
+        <div className="flex flex-col items-start justify-between gap-4 border-b border-border-light p-4 dark:border-border-dark sm:flex-row sm:items-center">
+          <h3 className="text-sm font-semibold text-text-light dark:text-text-dark">
             Nhật ký hoạt động ({getLabel()})
           </h3>
           <div className="relative w-full sm:w-auto">
@@ -436,8 +428,8 @@ const History = () => {
           </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-border-light bg-background-light text-xs font-medium text-text-muted-light dark:border-border-dark dark:bg-background-dark dark:text-text-muted-dark">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead className="app-table-header border-b border-border-light bg-background-light text-xs font-medium text-text-muted-light dark:border-border-dark dark:bg-background-dark dark:text-text-muted-dark">
               <tr>
                 <th className="p-4">Hội viên</th>
                 <th className="p-4">Thời gian</th>

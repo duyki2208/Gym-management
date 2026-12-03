@@ -148,8 +148,9 @@ const Staff = () => {
         )}
       />
 
+      <section className="rounded-lg border border-border-light bg-surface-light dark:border-border-dark dark:bg-surface-dark">
       {/* Filter & Search Bar */}
-      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border-light bg-surface-light p-3 dark:border-border-dark dark:bg-surface-dark">
+      <div className="flex flex-wrap items-center gap-3 border-b border-border-light p-4 dark:border-border-dark">
         <div className="relative flex-1 min-w-[240px] max-w-md">
           <Search size={18} className="absolute left-3.5 top-3 text-gray-400" />
           <input
@@ -180,10 +181,10 @@ const Staff = () => {
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-border-light bg-surface-light dark:border-border-dark dark:bg-surface-dark">
+      <div className="overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left">
-            <thead className="border-b border-border-light bg-background-light text-xs font-medium text-text-muted-light dark:border-border-dark dark:bg-background-dark dark:text-text-muted-dark">
+            <thead className="app-table-header border-b border-border-light bg-background-light text-xs font-medium text-text-muted-light dark:border-border-dark dark:bg-background-dark dark:text-text-muted-dark">
               <tr>
                 <th className="px-6 py-4">Nhân viên</th>
                 <th className="px-6 py-4">Vai trò</th>
@@ -318,6 +319,7 @@ const Staff = () => {
           </table>
         </div>
       </div>
+      </section>
       {modal && (
         <StaffModal
           staff={edit}

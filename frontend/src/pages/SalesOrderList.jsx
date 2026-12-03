@@ -1,520 +1,154 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { posService } from '../services/productService';
-import PointOfSale from './PointOfSale';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronRight, X } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { Search, Plus, ChevronRight, ChevronDown, ChevronLeft, Download, Calendar, Filter, FileSpreadsheet, ShoppingCart } from 'lucide-react';
-import PageHeader from '../components/common/PageHeader';
+import api from '../services/api';
+import { posService } from '../services/productService';
+import { useAuth } from '../context/AuthContext';
+import PointOfSale from './PointOfSale';
+import BaseModal from '../components/common/BaseModal';
+import PosDayCashReconciliation from '../components/store/PosDayCashReconciliation';
+import OperationalShiftPanel from '../components/store/OperationalShiftPanel';
+import OrderShiftTrail from '../components/store/OrderShiftTrail';
+import { posDate, posDayLabel, posTime, posMoney, posOrderCode, posQuantity, posStaffRole, posInitials, posProductCode, posProductName, posUnit } from '../utils/posOrderPresentation';
+import '../components/store/posOrders.css';
 
-const asArray = (value) => (Array.isArray(value) ? value : []);
+const presets = { thisMonth: 'Tháng này', today: 'Hôm nay', yesterday: 'Hôm qua', thisWeek: 'Tuần này', custom: 'Khoảng ngày', all: 'Tất cả' };
+const monthLabel = () => { const day = posDate(new Date()); return `Tháng ${Number(day.slice(5, 7))}/${day.slice(0, 4)}`; };
 
-const SalesOrderList = () => {
-  const [sales, setSales] = useState([]);
-  const [summary, setSummary] = useState({ totalAmount: 0, totalPaid: 0, totalDue: 0, totalOrders: 0 });
-  const [serverPagination, setServerPagination] = useState({ totalPages: 1, totalItems: 0 });
-  const [loading, setLoading] = useState(true);
+function OrderRow({ order, selected, onOpen }) {
+  const name = order.staff?.fullName || order.staff?.username || 'Không xác định';
+  const role = posStaffRole(order.staff?.role);
+  return <button type="button" className={`pos-order-grid pos-order-row${selected ? ' selected' : ''}`} aria-haspopup="dialog" aria-label={`Xem đơn ${posOrderCode(order)}, ${posTime(order.createdAt)}`} onClick={() => onOpen(order._id)}>
+    <span className="pos-weight-600">{posTime(order.createdAt)}</span><span className="pos-weight-600">#{posOrderCode(order)}</span><span className="pos-order-staff"><span className="pos-order-avatar">{posInitials(name)}</span><span className="pos-order-staff-name" title={`${name} · ${role}`}>{name}{role ? ` · ${role}` : ''}</span></span>
+    <span><span className={`pos-badge ${order.paymentMethod === 'Tiền mặt' ? 'cash' : 'bank'}`}>{order.paymentMethod === 'Tiền mặt' ? 'Tiền mặt' : 'Chuyển khoản'}</span>{order.status !== 'Đã thanh toán' && <span className={`pos-order-state${order.status === 'Đã huỷ' ? ' cancelled' : ''}`}>{order.status}</span>}</span>
+    <span className="pos-order-right">{posQuantity(order)}</span><span className="pos-order-right pos-weight-600">{posMoney(order.totalAmount)} đ</span><span className="pos-order-chevron"><ChevronRight size={16} /></span>
+  </button>;
+}
 
-  // Filter States (Mặc định: Tháng này - Hiển thị danh sách các ngày đã bán trong tháng)
-  const [search, setSearch] = useState('');
-  const [preset, setPreset] = useState('thisMonth');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
+function OrderDetails({ orders, selectedId, totalOrders, onSelect, onClose }) {
+  const panel = useRef(null);
+  const index = orders.findIndex(order => order._id === selectedId);
+  const order = orders[index];
+  useEffect(() => {
+    const previous = document.activeElement;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    panel.current?.querySelector('button')?.focus();
+    const keydown = event => {
+      if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+      if (event.key !== 'Tab') return;
+      const buttons = [...panel.current.querySelectorAll('button:not(:disabled), [href], input, [tabindex="0"]')];
+      const first = buttons[0], last = buttons.at(-1);
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    };
+    document.addEventListener('keydown', keydown);
+    return () => { document.body.style.overflow = overflow; document.removeEventListener('keydown', keydown); if (previous?.isConnected) previous.focus(); };
+  }, [onClose]);
+  if (!order) return null;
+  return <div className="pos-detail-backdrop" onClick={onClose}><aside ref={panel} className="pos-detail-panel" role="dialog" aria-modal="true" aria-labelledby="pos-detail-title" onClick={event => event.stopPropagation()}>
+    <header className="pos-detail-header"><div><div className="pos-muted">Chi tiết đơn hàng</div><h2 id="pos-detail-title">#{posOrderCode(order)}</h2><p>{posDayLabel(posDate(order.createdAt))} · {posTime(order.createdAt)}</p></div><button type="button" className="pos-detail-close" aria-label="Đóng chi tiết đơn hàng" onClick={onClose}><X size={20} /></button></header>
+    <div className="pos-detail-body"><dl className="pos-detail-meta"><div><dt>Nhân viên</dt><dd>{order.staff?.fullName || order.staff?.username || 'Không xác định'}</dd></div><div><dt>Thanh toán</dt><dd>{order.paymentMethod}</dd></div><div><dt>Trạng thái</dt><dd>{order.status}</dd></div><div><dt>Ghi nhận tiền</dt><dd>{({ unpaid: 'Chưa ghi nhận đủ', received: 'Đã ghi nhận', review: 'Cần đối chiếu khoản thu' })[order.paymentState] || (order.status === 'Đã thanh toán' ? 'Đã ghi nhận theo đơn' : 'Chưa ghi nhận đủ')}</dd></div><div><dt>Hàng hóa</dt><dd>{({ pending: 'Chờ xử lý', reserved: 'Đang giữ hàng', sold: 'Đã ghi nhận xuất bán', released: 'Đã nhả hàng', review: 'Cần kiểm tra cấp hàng' })[order.fulfillmentState] || (order.status === 'Đã thanh toán' ? 'Đã ghi nhận xuất bán' : 'Chờ xử lý')}</dd></div><div><dt>Đối chiếu</dt><dd>{order.exceptionState === 'open' ? 'Có ngoại lệ cần xử lý' : order.exceptionState === 'resolved' ? 'Đã xử lý ngoại lệ' : 'Chưa ghi nhận ngoại lệ'}</dd></div><div><dt>Số lượng sản phẩm</dt><dd>{posQuantity(order)}</dd></div></dl>
+    <OrderShiftTrail orderId={order._id} />
+    <div className="pos-detail-table-scroll"><table className="pos-detail-table"><thead><tr>{['Mã hàng', 'Tên hàng', 'SL', 'Đơn vị', 'Đơn giá', 'Thành tiền'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead><tbody>{(order.details || []).map((item, itemIndex) => <tr key={item._id || itemIndex}><td>{posProductCode(item)}</td><td>{posProductName(item)}</td><td>{item.quantity}</td><td>{posUnit(item)}</td><td>{posMoney(item.sellPrice)}</td><td>{posMoney(item.quantity * item.sellPrice)}</td></tr>)}</tbody></table></div>
+    <p className="pos-detail-scroll-hint">Vuốt ngang bảng để xem đủ đơn giá và thành tiền.</p><div className="pos-detail-total"><span>Tổng tiền</span><strong>{posMoney(order.totalAmount)} đ</strong></div></div>
+    <footer className="pos-detail-footer"><span className="pos-muted">Đơn {index + 1}/{orders.length} trong ngày{totalOrders > orders.length ? ' đã tải' : ''}</span><nav aria-label="Chuyển đơn hàng"><button type="button" className="pos-order-button" disabled={index <= 0} onClick={() => onSelect(orders[index - 1]._id)}>Đơn trước</button><button type="button" className="pos-order-button" disabled={index >= orders.length - 1} onClick={() => onSelect(orders[index + 1]._id)}>Đơn sau</button></nav></footer>
+  </aside></div>;
+}
 
-  // Server-side pagination keeps the POS payload bounded as order volume grows.
-  const [currentPage, setCurrentPage] = useState(1);
-
-  // UI States (Bấm vào mới mở xem chi tiết)
-  const [expandedDateGroups, setExpandedDateGroups] = useState({});
-  const [showPosModal, setShowPosModal] = useState(false);
-  const [showDateDropdown, setShowDateDropdown] = useState(false);
-
-  const fetchSales = useCallback(async () => {
-    setLoading(true);
+function DayGroup({ group, filters, defaultExpanded }) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [more, setMore] = useState([]);
+  const [page, setPage] = useState(1);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [selectedId, setSelectedId] = useState(null);
+  const closeDetails = useCallback(() => setSelectedId(null), []);
+  const baseIds = new Set(group.orders.map(order => order._id));
+  const orders = [...group.orders, ...more.filter(order => !baseIds.has(order._id))];
+  const loadMore = async () => {
+    setLoadingMore(true);
     try {
-      const params = {
-        search,
-        preset,
-        page: currentPage,
-        limit: 50,
-        startDate: preset === 'custom' ? startDate : '',
-        endDate: preset === 'custom' ? endDate : ''
-      };
-      const data = await posService.getSales(params);
-      if (data && data.success) {
-        setSales(asArray(data.sales));
-        setSummary(data.summary || { totalAmount: 0, totalPaid: 0, totalDue: 0, totalOrders: 0 });
-        setServerPagination(data.pagination || { totalPages: 1, totalItems: data.sales?.length || 0 });
-      } else {
-        setSales(Array.isArray(data) ? data : []);
-      }
-    } catch (error) {
-      console.error('Lỗi khi tải dữ liệu bán hàng:', error);
-      toast.error('Lỗi khi tải dữ liệu bán hàng');
-    } finally {
-      setLoading(false);
-    }
-  }, [search, preset, currentPage, startDate, endDate]);
+      const result = await posService.getSales({ ...filters, preset: 'custom', startDate: group.date, endDate: group.date, page: page + 1, limit: 100 });
+      setMore(previous => [...previous, ...result.sales]); setPage(value => value + 1);
+    } catch (err) { toast.error(err.response?.data?.message || 'Không thể tải thêm đơn.'); }
+    finally { setLoadingMore(false); }
+  };
+  return <section className="pos-day-card" aria-label={`Bán hàng ngày ${posDayLabel(group.date)}`}>
+    <button type="button" className="pos-day-heading" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}><span className="pos-day-date">{!expanded && <span className="pos-day-caret">▸</span>}{posDayLabel(group.date)}<span className="pos-day-count">{group.totalOrders} đơn{expanded ? ` · ${group.totalItems} sản phẩm` : ''}</span></span><span className="pos-day-totals">{expanded && <><span>Tiền mặt <b>{posMoney(group.cashPaid)} đ</b></span><span>Chuyển khoản <b>{posMoney(group.bankPaid)} đ</b></span></>}<span>Tổng: <b className="pos-day-total-amount">{posMoney(group.totalPaid)} đ</b></span></span></button>
+    {expanded && <>
+      <PosDayCashReconciliation date={group.date} staffId={filters.staffId} />
+      <div className="pos-day-scroll"><div className="pos-day-orders"><div className="pos-order-grid header">{['GIỜ BÁN', 'MÃ ĐƠN', 'NHÂN VIÊN', 'THANH TOÁN', 'SỐ LƯỢNG', 'TỔNG TIỀN', ''].map((label, index) => <div key={index} className={index === 4 || index === 5 ? 'pos-order-right' : ''}>{label}</div>)}</div>{orders.map(order => <OrderRow key={order._id} order={order} selected={selectedId === order._id} onOpen={setSelectedId} />)}</div></div>
+      {group.totalOrders > orders.length && <div className="pos-order-more"><span>{orders.length}/{group.totalOrders} đơn</span><button type="button" className="pos-line-action" disabled={loadingMore} onClick={loadMore}>{loadingMore ? 'Đang tải…' : 'Xem thêm đơn'}</button></div>}
+    </>}
+    {selectedId && <OrderDetails orders={orders} selectedId={selectedId} totalOrders={group.totalOrders} onSelect={setSelectedId} onClose={closeDetails} />}
+  </section>;
+}
 
+export default function SalesOrderList() {
+  const { user, hasPermission } = useAuth();
+  const client = useQueryClient();
+  const canReadAll = hasPermission('pos.read_all');
+  const [searchInput, setSearchInput] = useState('');
+  const [search, setSearch] = useState('');
+  const [filters, setFilters] = useState({ preset: 'thisMonth', staffId: '', paymentMethod: 'all', startDate: '', endDate: '' });
+  const [page, setPage] = useState(1);
+  const [dateOpen, setDateOpen] = useState(false);
+  const [customDates, setCustomDates] = useState({ start: '', end: '' });
+  const [showPos, setShowPos] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const datePopup = useRef(null);
+  useEffect(() => { const timer = setTimeout(() => { setSearch(searchInput); setPage(1); }, 300); return () => clearTimeout(timer); }, [searchInput]);
   useEffect(() => {
-    setCurrentPage(1);
-  }, [search, preset, startDate, endDate]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchSales();
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [fetchSales]);
-
-  // Gom nhóm các sản phẩm bán được theo Ngày (YYYY-MM-DD)
-  const groupSalesByDate = (salesList) => {
-    const groupsMap = {};
-    salesList.forEach(order => {
-      const d = new Date(order.createdAt);
-      const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      const day = String(d.getDate()).padStart(2, '0');
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const year = d.getFullYear();
-      const formattedDate = `${day}/${month}/${year}`;
-
-      if (!groupsMap[dateKey]) {
-        groupsMap[dateKey] = {
-          dateKey,
-          formattedDate,
-          orders: [],
-          totalAmount: 0,
-          totalPaid: 0
-        };
-      }
-      groupsMap[dateKey].orders.push(order);
-      if (order.status === 'Đã thanh toán') {
-        groupsMap[dateKey].totalAmount += order.totalAmount || 0;
-        groupsMap[dateKey].totalPaid += order.totalAmount || 0;
-      }
-    });
-
-    // Tính toán bảng tổng hợp sản phẩm đã bán trong từng ngày
-    Object.values(groupsMap).forEach(group => {
-      const prodMap = {};
-      group.orders.forEach(order => {
-        if (order.status === 'Đã thanh toán') {
-          order.details?.forEach(item => {
-            const prodId = item.product?._id || item.product || 'unknown';
-            const prodName = item.product?.name || 'Sản phẩm';
-            const category = item.product?.category || 'Khác';
-            const sellPrice = item.sellPrice || 0;
-            const code = item.product?._id ? `SP${item.product._id.slice(-6).toUpperCase()}` : 'SP000001';
-            const unit = category === 'Đồ uống' ? 'chai' : category === 'Thực phẩm bổ sung' ? 'hộp' : 'cái';
-
-            if (!prodMap[prodId]) {
-              prodMap[prodId] = {
-                productId: prodId,
-                code,
-                name: prodName,
-                category,
-                unit,
-                quantity: 0,
-                sellPrice,
-                totalAmount: 0
-              };
-            }
-            prodMap[prodId].quantity += (item.quantity || 0);
-            prodMap[prodId].totalAmount += (item.quantity || 0) * sellPrice;
-          });
-        }
-      });
-      group.aggregatedProducts = Object.values(prodMap);
-    });
-
-    // Sắp xếp các ngày giảm dần và loại bỏ những ngày không có doanh thu
-    return Object.values(groupsMap)
-      .filter(group => group.totalAmount > 0 && group.aggregatedProducts.length > 0)
-      .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-  };
-
-  const allDateGroups = groupSalesByDate(sales);
-  const totalPages = serverPagination.totalPages || 1;
-  const currentPageGroups = allDateGroups;
-
-  const toggleDateGroup = (dateKey) => {
-    setExpandedDateGroups(prev => ({ ...prev, [dateKey]: !prev[dateKey] }));
-  };
-
-  const formatDate = (dateString) => {
-    if (!dateString) return '';
-    const d = new Date(dateString);
-    const day = String(d.getDate()).padStart(2, '0');
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const year = d.getFullYear();
-    return `${day}/${month}/${year}`;
-  };
-
-  // Nhãn hiển thị mốc thời gian đang lọc
-  const getFilterLabel = () => {
-    switch (preset) {
-      case 'today':
-        return 'Hôm nay';
-      case 'yesterday':
-        return 'Hôm qua';
-      case 'thisWeek':
-        return 'Tuần này';
-      case 'thisMonth':
-        return `Tháng ${new Date().getMonth() + 1}/${new Date().getFullYear()}`;
-      case 'custom':
-        if (startDate && endDate) {
-          return `Từ ${formatDate(startDate)} đến ${formatDate(endDate)}`;
-        } else if (startDate) {
-          return `Từ ngày ${formatDate(startDate)}`;
-        } else if (endDate) {
-          return `Đến ngày ${formatDate(endDate)}`;
-        }
-        return 'Theo khoảng ngày chọn';
-      default:
-        return 'Tháng này';
-    }
-  };
-
-  // Hàm Xuất File Excel Báo Cáo Bán Hàng
-  const handleExportExcel = async () => {
+    if (!dateOpen) return;
+    const close = event => { if (!datePopup.current?.contains(event.target)) setDateOpen(false); };
+    const escape = event => { if (event.key === 'Escape') setDateOpen(false); };
+    document.addEventListener('pointerdown', close); document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', escape); };
+  }, [dateOpen]);
+  const params = { ...filters, search };
+  const query = useQuery({ queryKey: ['posOrdersByDay', user?._id || user?.id, user?.activeBranch, params, page], queryFn: async () => {
+    const result = await posService.getSales({ ...params, groupBy: 'day', limit: 10, page });
+    if (!result.success || !Array.isArray(result.groups)) throw new Error('Dữ liệu bán hàng không hợp lệ.');
+    return result;
+  }, refetchInterval: 30000, refetchIntervalInBackground: false });
+  const sellers = useQuery({ queryKey: ['posSellers', user?._id || user?.id, user?.activeBranch], enabled: canReadAll, queryFn: async () => (await api.get('/pos/sellers')).data.sellers });
+  const change = (key, value) => { setFilters(previous => ({ ...previous, [key]: value })); setPage(1); };
+  const refresh = async () => { await client.invalidateQueries({ queryKey: ['posOrdersByDay'] }); await client.invalidateQueries({ queryKey: ['posDayReconciliation'] }); window.dispatchEvent(new Event('app-data-changed')); };
+  const summary = query.data?.summary;
+  const groups = query.data?.groups || [];
+  const periodLabel = filters.preset === 'thisMonth' ? monthLabel() : filters.preset === 'custom' ? `${posDayLabel(filters.startDate)} – ${posDayLabel(filters.endDate)}` : presets[filters.preset];
+  const exportExcel = async () => {
+    setExporting(true);
     try {
       const XLSX = await import('../utils/xlsxWriter');
-      const exportSales = [];
-      const exportTotalPages = Math.max(1, Math.ceil((serverPagination.totalItems || 0) / 100));
-      for (let exportPage = 1; exportPage <= exportTotalPages; exportPage += 1) {
-        const pageData = await posService.getSales({
-          search,
-          preset,
-          page: exportPage,
-          limit: 100,
-          startDate: preset === 'custom' ? startDate : '',
-          endDate: preset === 'custom' ? endDate : '',
-        });
-        exportSales.push(...asArray(pageData.sales));
+      const rows = []; let totalPages = 1;
+      for (let current = 1; current <= totalPages; current++) {
+        const result = await posService.getSales({ ...params, page: current, limit: 100 });
+        totalPages = result.pagination.totalPages;
+        for (const order of result.sales) for (const item of order.details) rows.push({ 'Ngày bán': posDayLabel(posDate(order.createdAt)), 'Giờ bán': posTime(order.createdAt), 'Mã đơn': posOrderCode(order), 'Nhân viên': order.staff?.fullName || order.staff?.username || 'Không xác định', 'Vai trò': posStaffRole(order.staff?.role), 'Thanh toán': order.paymentMethod, 'Trạng thái': order.status, 'Mã hàng': posProductCode(item), 'Tên hàng': posProductName(item), 'Số lượng': item.quantity, 'Đơn vị': posUnit(item), 'Đơn giá': item.sellPrice, 'Thành tiền': item.quantity * item.sellPrice });
       }
-      const exportDateGroups = groupSalesByDate(exportSales);
-      if (exportDateGroups.length === 0) {
-        toast.error('Không có dữ liệu báo cáo để xuất Excel!');
-        return;
-      }
-
-      // 1. Bảng tổng hợp theo ngày
-      const summaryRows = exportDateGroups.map(group => ({
-        'Ngày': group.formattedDate,
-        'Số loại sản phẩm': group.aggregatedProducts.length,
-        'Tổng số lượng bán': group.aggregatedProducts.reduce((sum, p) => sum + (p.quantity || 0), 0),
-        'Doanh thu ngày (VNĐ)': group.totalAmount
-      }));
-
-      // Dòng tổng cộng
-      summaryRows.push({
-        'Ngày': 'TỔNG CỘNG',
-        'Số loại sản phẩm': '-',
-        'Tổng số lượng bán': '-',
-        'Doanh thu ngày (VNĐ)': summary.totalAmount || 0
-      });
-
-      const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
-      wsSummary['!cols'] = [{ wch: 15 }, { wch: 20 }, { wch: 22 }, { wch: 25 }];
-
-      // 2. Bảng chi tiết từng sản phẩm bán
-      const detailRows = [];
-      exportDateGroups.forEach(group => {
-        group.aggregatedProducts.forEach(p => {
-          detailRows.push({
-            'Ngày bán': group.formattedDate,
-            'Mã sản phẩm': p.code,
-            'Tên sản phẩm': p.name,
-            'Danh mục': p.category,
-            'Số lượng': p.quantity,
-            'Đơn vị': p.unit,
-            'Giá bán (VNĐ)': p.sellPrice,
-            'Thành tiền (VNĐ)': p.totalAmount
-          });
-        });
-      });
-
-      const wsDetail = XLSX.utils.json_to_sheet(detailRows);
-      wsDetail['!cols'] = [{ wch: 15 }, { wch: 15 }, { wch: 25 }, { wch: 18 }, { wch: 10 }, { wch: 10 }, { wch: 18 }, { wch: 20 }];
-
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, wsSummary, "Doanh Thu Theo Ngày");
-      XLSX.utils.book_append_sheet(wb, wsDetail, "Chi Tiết Sản Phẩm Bán");
-
-      const fileName = `Bao_Cao_Ban_Hang_${preset}_${new Date().toISOString().slice(0, 10)}.xlsx`;
-      await XLSX.writeFile(wb, fileName);
-      toast.success('Xuất file Excel báo cáo bán hàng thành công!');
-    } catch (error) {
-      console.error('Lỗi xuất Excel:', error);
-      toast.error('Lỗi khi xuất file Excel!');
-    }
+      if (!rows.length) { toast.error('Không có đơn hàng để xuất.'); return; }
+      const workbook = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(rows), 'Chi tiết đơn hàng'); await XLSX.writeFile(workbook, `Ban_hang_theo_don_${posDate(new Date())}.xlsx`);
+      toast.success('Đã xuất Excel chi tiết đơn hàng');
+    } catch (err) { toast.error(err.response?.data?.message || 'Không thể xuất Excel.'); }
+    finally { setExporting(false); }
   };
+  return <div className="pos-orders-page">
+    <header className="pos-orders-heading"><div className="pos-orders-heading-meta">CỬA HÀNG VÀ KHO</div><div className="pos-heading-title-row"><h1>Bán hàng tại quầy</h1><OperationalShiftPanel /></div><p>Theo dõi doanh thu POS, rà soát từng đơn theo ngày và đối soát doanh thu cuối ca.</p></header>
+    <section className="pos-orders-filters" aria-label="Bộ lọc bán hàng">
+      <input className="pos-order-search" type="search" aria-label="Tìm mã đơn hoặc tên sản phẩm" placeholder="Tìm mã đơn hoặc tên sản phẩm" value={searchInput} onChange={event => setSearchInput(event.target.value)} />
+      <select className="pos-order-select" aria-label="Nhân viên" value={canReadAll ? filters.staffId : 'self'} disabled={!canReadAll} onChange={event => change('staffId', event.target.value)}>{canReadAll ? <><option value="">Nhân viên: Tất cả</option>{(sellers.data || []).filter(seller => ['om', 'reception', 'recep'].includes(seller.role)).map(seller => <option key={seller._id} value={seller._id}>Nhân viên: {seller.fullName || seller.username}</option>)}</> : <option value="self">Nhân viên: {user?.fullName || user?.username}</option>}</select>
+      <select className="pos-order-select" aria-label="Thanh toán" value={filters.paymentMethod} onChange={event => change('paymentMethod', event.target.value)}><option value="all">Thanh toán: Tất cả</option><option value="Tiền mặt">Tiền mặt</option><option value="Chuyển khoản QR">Chuyển khoản</option></select>
+      <div className="pos-order-date-wrap" ref={datePopup}><button type="button" className="pos-order-period" aria-expanded={dateOpen} onClick={() => setDateOpen(value => !value)}>Thời gian</button>{dateOpen && <div className="pos-order-date-popup"><div className="pos-order-date-presets">{Object.entries(presets).filter(([key]) => key !== 'custom').map(([key, label]) => <button key={key} type="button" className={filters.preset === key ? 'active' : ''} onClick={() => { change('preset', key); setDateOpen(false); }}>{label}</button>)}</div><div className="pos-order-custom-dates"><label>Từ ngày<input type="date" aria-label="Từ ngày" value={customDates.start} onChange={event => setCustomDates({ ...customDates, start: event.target.value })} /></label><label>Đến ngày<input type="date" aria-label="Đến ngày" value={customDates.end} onChange={event => setCustomDates({ ...customDates, end: event.target.value })} /></label></div><button type="button" className="pos-order-button" disabled={!customDates.start || !customDates.end || customDates.start > customDates.end} onClick={() => { setFilters(previous => ({ ...previous, preset: 'custom', startDate: customDates.start, endDate: customDates.end })); setPage(1); setDateOpen(false); }}>Áp dụng</button></div>}</div>
+      <button type="button" className="pos-order-button" disabled={exporting || query.isLoading || query.isError} onClick={exportExcel}>{exporting ? 'Đang xuất…' : 'Xuất Excel'}</button><button type="button" className="pos-order-primary" onClick={() => setShowPos(true)}>+ Đơn hàng mới</button>
+    </section>
+    <section className="pos-order-report" aria-label="Danh sách đơn hàng theo ngày">
+      <div className="pos-order-summary"><div className="pos-order-summary-label">{periodLabel}</div><div className="pos-order-summary-totals"><div><span>Tổng doanh thu</span><strong>{query.isLoading ? '…' : query.isError ? '—' : `${posMoney(summary?.totalAmount)} đ`}</strong></div><div><span>Đã thanh toán</span><strong>{query.isLoading ? '…' : query.isError ? '—' : `${posMoney(summary?.totalPaid)} đ`}</strong></div></div></div>
+      {query.isLoading ? <div className="pos-order-empty" role="status">Đang tải đơn hàng…</div> : query.isError ? <div className="pos-order-error" role="alert">Không thể tải dữ liệu bán hàng.<button type="button" className="pos-order-button" onClick={() => query.refetch()}>Thử lại</button></div> : groups.length ? groups.map((group, index) => <DayGroup key={`${group.date}-${JSON.stringify(params)}`} group={group} filters={params} defaultExpanded={index === 0} />) : <div className="pos-order-empty">Chưa có đơn hàng trong thời gian này.</div>}
+      {(query.data?.pagination?.totalPages || 1) > 1 && <div className="pos-order-pagination"><span>Trang {page}/{query.data.pagination.totalPages}</span><nav aria-label="Phân trang ngày bán hàng"><button type="button" className="pos-order-button" disabled={page === 1} onClick={() => setPage(value => value - 1)}>Trang trước</button><button type="button" className="pos-order-button" disabled={page >= query.data.pagination.totalPages} onClick={() => setPage(value => value + 1)}>Trang sau</button></nav></div>}
+    </section>
+    {showPos && <BaseModal title="Đơn hàng mới" maxWidth="max-w-6xl" onClose={() => { setShowPos(false); refresh(); }}><PointOfSale onClose={() => { setShowPos(false); refresh(); }} onFinish={refresh} /></BaseModal>}
 
-  return (
-    <div className="flex h-full flex-col gap-5 bg-transparent font-display">
-      <PageHeader
-        meta="Cửa hàng & kho"
-        title="Bán hàng"
-        description="Theo dõi doanh thu POS, tra cứu đơn theo ngày và tạo giao dịch mới."
-        icon={ShoppingCart}
-      />
-      {/* ── Compact Filter Bar ── */}
-      <div className="relative z-20 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-light bg-surface-light p-3 dark:border-border-dark dark:bg-surface-dark">
-        
-        {/* Search Input (Bên trái, mở rộng rộng rãi) */}
-        <div className="relative flex-1 max-w-lg min-w-[260px]">
-          <Search className="absolute left-3.5 top-2.5 text-subtle-light dark:text-subtle-dark" size={17} />
-          <input
-            id="sales_search_input"
-            name="salesSearch"
-            type="text"
-            aria-label="Tìm kiếm theo tên sản phẩm"
-            className="w-full pl-9 pr-3 h-9 border border-border-light dark:border-border-dark rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/40 text-xs bg-surface-light dark:bg-surface-dark text-text-light dark:text-text-dark placeholder:text-subtle-light dark:placeholder:text-subtle-dark"
-            placeholder="Tìm tên sản phẩm..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-
-        {/* Right: Filter "Thời gian" & Action Buttons */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          {/* DATE RANGE FILTER POPOVER (Tên: Thời gian, Đặt dịch sang bên phải) */}
-          <div className="relative">
-            <button
-              onClick={() => setShowDateDropdown(prev => !prev)}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all border cursor-pointer ${
-                preset !== 'thisMonth' || startDate || endDate
-                  ? 'bg-primary/10 text-primary border-primary/30'
-                  : 'bg-surface-light dark:bg-surface-dark text-subtle-light dark:text-subtle-dark border-border-light dark:border-border-dark hover:border-primary/50 hover:text-text-light dark:hover:text-text-dark'
-              }`}
-            >
-              <span>Thời gian</span>
-              <ChevronDown size={14} className="ml-0.5 opacity-60" />
-            </button>
-
-            {showDateDropdown && (
-              <div className="absolute top-full mt-2 right-0 sm:left-auto z-30 bg-surface-light dark:bg-surface-dark border border-border-light dark:border-border-dark rounded-xl shadow-xl p-4 min-w-[300px] animate-fade-in space-y-4">
-                {/* Mốc thời gian nhanh */}
-                <div>
-                  <label className="block text-xs font-bold text-text-light dark:text-text-dark mb-2">Mốc thời gian nhanh</label>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {[
-                      { id: 'thisMonth', label: 'Tháng này' },
-                      { id: 'today', label: 'Hôm nay' },
-                      { id: 'yesterday', label: 'Hôm qua' },
-                      { id: 'thisWeek', label: 'Tuần này' }
-                    ].map(item => (
-                      <button
-                        key={item.id}
-                        onClick={() => {
-                          setPreset(item.id);
-                          setStartDate('');
-                          setEndDate('');
-                          setShowDateDropdown(false);
-                        }}
-                        className={`py-1.5 px-3 rounded-lg text-xs font-bold text-left transition-all cursor-pointer ${
-                          preset === item.id && !startDate && !endDate
-                            ? 'bg-primary/10 text-primary border border-primary/20'
-                            : 'bg-background-light dark:bg-background-dark text-subtle-light dark:text-subtle-dark hover:bg-border-light dark:hover:bg-border-dark'
-                        }`}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Khoảng ngày tùy chọn */}
-                <div className="pt-2 border-t border-border-light dark:border-border-dark">
-                  <label htmlFor="salesStartDate" className="block text-xs font-bold text-text-light dark:text-text-dark mb-2">Lọc theo ngày chọn</label>
-                  <div className="flex items-center gap-2">
-                    <input 
-                      id="salesStartDate"
-                      name="salesStartDate"
-                      type="date" 
-                      aria-label="Từ ngày"
-                      className="w-full text-xs p-2 border border-border-light dark:border-border-dark rounded-lg outline-none focus:border-primary bg-background-light dark:bg-background-dark text-text-light dark:text-text-dark font-medium" 
-                      value={startDate} 
-                      onChange={e => {
-                        setStartDate(e.target.value);
-                        setPreset('custom');
-                      }} 
-                      title="Từ ngày"
-                    />
-                    <span className="text-subtle-light dark:text-subtle-dark font-bold text-xs">-</span>
-                    <input 
-                      id="salesEndDate"
-                      name="salesEndDate"
-                      type="date" 
-                      aria-label="Đến ngày"
-                      className="w-full text-xs p-2 border border-border-light dark:border-border-dark rounded-lg outline-none focus:border-primary bg-background-light dark:bg-background-dark text-text-light dark:text-text-dark font-medium" 
-                      value={endDate} 
-                      onChange={e => {
-                        setEndDate(e.target.value);
-                        setPreset('custom');
-                      }} 
-                      title="Đến ngày"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <button
-            onClick={handleExportExcel}
-            className="flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border-light bg-surface-light px-3.5 text-xs font-semibold text-text-light transition-colors hover:bg-background-light dark:border-border-dark dark:bg-surface-dark dark:text-text-dark dark:hover:bg-background-dark"
-            title="Xuất dữ liệu ra Excel"
-          >
-            <FileSpreadsheet size={15} />
-            <span>Xuất Excel</span>
-          </button>
-
-          <button
-            onClick={() => setShowPosModal(true)}
-            className="flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-text-light transition-colors hover:bg-primary/90 md:text-sm"
-          >
-            <Plus size={18} />
-            <span>Đơn hàng mới</span>
-          </button>
-        </div>
-      </div>
-
-      {/* ── Main Sales Table (Color White/Gray, Grouped by Date & 10 Days/Page) ── */}
-      <div className="flex flex-1 flex-col justify-between overflow-hidden rounded-lg border border-border-light bg-surface-light dark:border-border-dark dark:bg-surface-dark">
-        <div className="overflow-x-auto custom-scrollbar flex-1 p-4 space-y-3">
-          
-          {/* Summary Row */}
-          <div className="bg-background-light dark:bg-background-dark border border-border-light dark:border-border-dark rounded-xl p-4 flex flex-wrap justify-between items-center text-sm font-bold text-text-light dark:text-text-dark">
-            <div className="flex items-center gap-2">
-              <span className="text-text-light dark:text-text-dark font-semibold text-sm">{getFilterLabel()}</span>
-            </div>
-            <div className="flex gap-6 text-right">
-              <div>
-                <span className="text-subtle-light dark:text-subtle-dark text-xs font-medium block">Tổng doanh thu</span>
-                <span className="text-text-light dark:text-text-dark text-base font-bold">{summary.totalAmount?.toLocaleString()} đ</span>
-              </div>
-              <div>
-                <span className="text-subtle-light dark:text-subtle-dark text-xs font-medium block">Đã thanh toán</span>
-                <span className="text-text-light dark:text-text-dark text-base font-bold">{summary.totalPaid?.toLocaleString()} đ</span>
-              </div>
-            </div>
-          </div>
-
-          {loading ? (
-            <div className="py-12 text-center text-subtle-light dark:text-subtle-dark">Đang tải dữ liệu báo cáo...</div>
-          ) : currentPageGroups.length > 0 ? (
-            currentPageGroups.map((group) => {
-              const isGroupExpanded = !!expandedDateGroups[group.dateKey];
-
-              return (
-                <div key={group.dateKey} className="border border-border-light dark:border-border-dark rounded-xl overflow-hidden bg-surface-light dark:bg-surface-dark">
-                  {/* ── Header Ngày ── */}
-                  <div 
-                    onClick={() => toggleDateGroup(group.dateKey)}
-                    className="bg-surface-light dark:bg-surface-dark px-4 py-3.5 border-b border-border-light dark:border-border-dark flex flex-wrap justify-between items-center cursor-pointer hover:bg-background-light dark:hover:bg-background-dark transition-colors"
-                  >
-                    <div className="flex items-center gap-3">
-                      <button className="p-1 text-subtle-light dark:text-subtle-dark hover:text-text-light dark:hover:text-text-dark">
-                        {isGroupExpanded ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
-                      </button>
-                      <span className="font-semibold text-sm text-text-light dark:text-text-dark">
-                        {group.formattedDate}
-                      </span>
-                    </div>
-                    <div className="flex gap-6 text-right text-xs font-bold text-text-light dark:text-text-dark">
-                      <div>
-                        <span className="text-subtle-light dark:text-subtle-dark mr-2">Tổng:</span>
-                        <span className="text-text-light dark:text-text-dark font-bold text-sm">{group.totalAmount?.toLocaleString()} đ</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* ── Bảng tổng hợp sản phẩm bán trong ngày (Bấm mới mở) ── */}
-                  {isGroupExpanded && (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs border-collapse">
-                        <thead className="bg-background-light dark:bg-background-dark text-subtle-light dark:text-subtle-dark font-bold border-b border-border-light dark:border-border-dark uppercase">
-                          <tr>
-                            <th className="py-3 px-4">Mã hàng</th>
-                            <th className="py-3 px-4">Tên hàng</th>
-                            <th className="py-3 px-4 text-center">Số lượng</th>
-                            <th className="py-3 px-4 text-center">Đơn vị</th>
-                            <th className="py-3 px-4 text-right">Giá bán</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border-light dark:divide-border-dark bg-surface-light dark:bg-surface-dark">
-                          {group.aggregatedProducts.length > 0 ? (
-                            group.aggregatedProducts.map((p, idx) => (
-                              <tr key={idx} className="hover:bg-background-light dark:hover:bg-background-dark transition-colors">
-                                <td className="py-3 px-4 font-bold text-text-light dark:text-text-dark">{p.code}</td>
-                                <td className="py-3 px-4 font-medium text-text-light dark:text-text-dark">{p.name}</td>
-                                <td className="py-3 px-4 text-center font-bold text-text-light dark:text-text-dark">{p.quantity}</td>
-                                <td className="py-3 px-4 text-center text-subtle-light dark:text-subtle-dark capitalize">{p.unit}</td>
-                                <td className="py-3 px-4 text-right font-bold text-text-light dark:text-text-dark">{p.sellPrice?.toLocaleString()}</td>
-                              </tr>
-                            ))
-                          ) : (
-                            <tr>
-                              <td colSpan={5} className="py-6 text-center text-subtle-light dark:text-subtle-dark">Không có sản phẩm nào trong ngày này.</td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          ) : (
-            <div className="py-16 text-center text-subtle-light dark:text-subtle-dark font-bold">
-              Chưa có dữ liệu bán hàng trong thời gian này.
-            </div>
-          )}
-        </div>
-
-        {/* ── Pagination Bar (Mỗi trang hiển thị 10 ngày) ── */}
-        {allDateGroups.length > 0 && (
-          <div className="p-4 bg-background-light dark:bg-background-dark border-t border-border-light dark:border-border-dark flex justify-between items-center text-sm text-text-light dark:text-text-dark font-bold">
-            <div>
-              Trang: {currentPage}/{totalPages}
-            </div>
-            <div className="flex items-center gap-2 font-normal">
-              <button
-                disabled={currentPage === 1}
-                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                className="px-4 py-2 text-sm font-medium rounded-lg border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark text-text-light dark:text-text-dark hover:bg-background-light dark:hover:bg-background-dark disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
-              >
-                Trang trước
-              </button>
-              <button
-                disabled={currentPage >= totalPages}
-                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                className="px-4 py-2 text-sm font-medium rounded-lg border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark text-text-light dark:text-text-dark hover:bg-background-light dark:hover:bg-background-dark disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
-              >
-                Trang sau
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* ── POS Modal (Khi bấm Bán Hàng Mới) ── */}
-      {showPosModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-center items-center p-4">
-          <div className="bg-surface-light dark:bg-surface-dark rounded-xl w-full max-w-6xl h-[90vh] overflow-hidden shadow-xl flex flex-col p-4 border border-border-light dark:border-border-dark">
-            <PointOfSale 
-              onClose={() => {
-                setShowPosModal(false);
-                fetchSales();
-              }}
-              onFinish={() => {
-                fetchSales();
-              }}
-            />
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
-
-export default SalesOrderList;
+  </div>;
+}

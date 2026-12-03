@@ -1,21 +1,20 @@
-import React, { useMemo } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import StatCard from "../common/StatCard";
+import BaseModal from '../common/BaseModal';
+import { dashboardIssueKeys } from '../../utils/dashboardInteractions';
+import DashboardActivityContent from './DashboardActivityContent';
+import SaleSuggestions from './SaleSuggestions';
+import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bar, BarChart, LabelList, ResponsiveContainer, XAxis, YAxis } from "recharts";
 import {
   ArrowRight,
-  Check,
+  ClipboardList,
   CheckCircle2,
   Clock3,
-  Coins,
   Dumbbell,
-  LogIn,
-  LogOut,
   Users,
 } from "lucide-react";
-import toast from "react-hot-toast";
 import { useAuth } from "../../context/AuthContext";
-import { teamTaskService } from "../../services/teamTaskService";
 
 const ROLE_LABELS = {
   admin: "Quản trị hệ thống",
@@ -49,25 +48,6 @@ const getDaysLeftInMonth = () => {
   return new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate() - today.getDate();
 };
 
-const getShiftMinutes = (timeSlot) => {
-  const match = String(timeSlot || "").match(/(\d+)(?::(\d+))?/);
-  if (!match) return Infinity;
-  let hour = Number(match[1]);
-  if (hour < 5) hour += 24;
-  return hour * 60 + Number(match[2] || 0);
-};
-
-const getTaskState = (task) => {
-  if (task.isCompleted) return "completed";
-  const now = new Date();
-  let hour = now.getHours();
-  if (hour < 5) hour += 24;
-  const diff = getShiftMinutes(task.timeSlot) - (hour * 60 + now.getMinutes());
-  if (diff < -5) return "overdue";
-  if (diff <= 60) return "soon";
-  return "pending";
-};
-
 const formatCurrency = (value) =>
   new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }).format(Number(value || 0));
 
@@ -79,7 +59,7 @@ const formatCompactCurrency = (value) => {
 };
 
 const Surface = ({ className = "", children }) => (
-  <section className={`dashboard-card-dark rounded-lg border border-border-light bg-background-light dark:border-border-dark dark:bg-surface-dark ${className}`}>
+  <section className={`dashboard-card-dark rounded-lg border border-border-light bg-surface-light dark:border-border-dark dark:bg-surface-dark ${className}`}>
     {children}
   </section>
 );
@@ -142,7 +122,7 @@ const MetricStrip = ({ items }) => (
         key={item.label}
         onClick={item.onClick}
         disabled={!item.onClick}
-        className={`dashboard-card-dark group min-w-0 bg-background-light px-4 py-4 text-left transition-colors dark:bg-surface-dark sm:px-5 ${item.onClick ? "hover:bg-black/[0.02] dark:hover:bg-white/[0.03]" : "cursor-default"}`}
+        className={`dashboard-card-dark group min-w-0 bg-surface-light px-4 py-4 text-left transition-colors dark:bg-surface-dark sm:px-5 ${item.onClick ? "hover:bg-black/[0.02] dark:hover:bg-white/[0.03]" : "cursor-default"}`}
       >
         <span className="text-xs font-medium text-black dark:text-text-dark">{item.label}</span>
         <div className="mt-2 flex min-w-0 items-center justify-between gap-2">
@@ -159,116 +139,19 @@ const MetricStrip = ({ items }) => (
   </div>
 );
 
-const TasksPanel = ({ enabled, onOpenAll, onChanged }) => {
-  const queryClient = useQueryClient();
-  const { hasPermission } = useAuth();
-  const canComplete = hasPermission("team_task.complete");
-  const { data: tasks = [], isLoading } = useQuery({
-    queryKey: ["dashboardTodayTasks"],
-    enabled,
-    queryFn: async () => {
-      const response = await teamTaskService.getAllToday();
-      return response?.success ? response.data || [] : [];
-    },
-    refetchInterval: 60000,
-    refetchIntervalInBackground: false,
-  });
+const ShiftNotesCard = ({ stats, onOpen }) => (
+  <StatCard
+    label="Ghi chú ca trực"
+    value={stats.upcomingTask ? `Lúc ${stats.upcomingTask.timeSlot}` : stats.pendingTasksCount > 0 ? `${stats.pendingTasksCount} việc` : 'Hoàn thành'}
+    change={stats.upcomingTask ? `Cần làm: ${stats.upcomingTask.task}` : stats.pendingTasksCount > 0 ? 'Việc chưa làm hôm nay' : 'Đã làm hết việc hôm nay'}
+    type={stats.upcomingTask ? 'negative' : stats.pendingTasksCount > 0 ? 'warning' : 'positive'}
+    icon={ClipboardList}
+    iconBg="bg-orange-100 text-orange-600 dark:bg-orange-900/30 dark:text-orange-400"
+    onClick={onOpen}
+  />
+);
 
-  const sortedTasks = useMemo(() => {
-    const priority = { overdue: 0, soon: 1, pending: 2, completed: 3 };
-    return [...tasks]
-      .sort((a, b) => priority[getTaskState(a)] - priority[getTaskState(b)] || getShiftMinutes(a.timeSlot) - getShiftMinutes(b.timeSlot))
-      .slice(0, 4);
-  }, [tasks]);
-
-  const completedCount = tasks.filter((task) => task.isCompleted).length;
-  const completion = tasks.length ? Math.round((completedCount / tasks.length) * 100) : 100;
-
-  const completeTask = async (task) => {
-    if (!canComplete || getTaskState(task) !== "pending" && getTaskState(task) !== "soon") return;
-    try {
-      const response = await teamTaskService.update(task._id, { isCompleted: true });
-      if (response?.success) {
-        await queryClient.invalidateQueries({ queryKey: ["dashboardTodayTasks"] });
-        onChanged?.();
-        toast.success("Đã hoàn thành công việc");
-      }
-    } catch (error) {
-      toast.error(error.message || "Không thể cập nhật công việc");
-    }
-  };
-
-  if (!enabled) return null;
-
-  return (
-    <Surface className="overflow-hidden">
-      <SectionHeader
-        title="Công việc cần làm"
-        subtitle={tasks.length ? `${completedCount}/${tasks.length} việc đã hoàn thành` : "Không có công việc trong ca"}
-        action="Xem tất cả"
-        onAction={onOpenAll}
-      />
-      <div className="h-1 bg-background-light dark:bg-background-dark">
-        <div className="h-full bg-primary transition-all duration-300" style={{ width: `${completion}%` }} />
-      </div>
-      <div className="px-4 sm:px-5">
-        {isLoading ? (
-          <div className="flex min-h-56 items-center justify-center text-sm text-text-muted-light dark:text-text-muted-dark">Đang tải công việc...</div>
-        ) : sortedTasks.length ? (
-          sortedTasks.map((task) => {
-            const state = getTaskState(task);
-            const isActionable = canComplete && (state === "pending" || state === "soon");
-            return (
-              <div
-                key={task._id}
-                className={`grid min-h-[68px] grid-cols-[22px_48px_1fr] items-center gap-2 border-b border-border-light py-3 last:border-b-0 dark:border-border-dark ${
-                  state === "overdue" ? "-mx-5 border-l-2 border-l-negative-light px-[18px] dark:border-l-negative-dark" :
-                  state === "soon" ? "-mx-5 border-l-2 border-l-amber-500 px-[18px]" : ""
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => completeTask(task)}
-                  disabled={!isActionable}
-                  aria-label={`Hoàn thành: ${task.task}`}
-                  className={`flex size-5 items-center justify-center rounded border transition-colors ${
-                    state === "completed"
-                      ? "border-positive-light bg-positive-light text-white dark:border-positive-dark dark:bg-positive-dark"
-                      : isActionable
-                        ? "border-border-light text-transparent hover:border-primary hover:text-primary dark:border-border-dark"
-                        : "cursor-not-allowed border-border-light text-transparent opacity-50 dark:border-border-dark"
-                  }`}
-                >
-                  <Check size={13} strokeWidth={3} />
-                </button>
-                <time className="text-xs font-medium tabular-nums text-text-muted-light dark:text-text-muted-dark">{task.timeSlot}</time>
-                <div className="min-w-0">
-                  <p className={`truncate text-sm font-medium ${state === "completed" ? "text-text-muted-light line-through dark:text-text-muted-dark" : "text-text-light dark:text-text-dark"}`}>
-                    {task.task}
-                  </p>
-                  <p className={`mt-1 text-xs ${state === "overdue" ? "text-negative-light dark:text-negative-dark" : state === "soon" ? "text-amber-600 dark:text-amber-400" : "text-text-muted-light dark:text-text-muted-dark"}`}>
-                    {state === "overdue" ? "Đã quá thời gian thực hiện" : state === "soon" ? "Sắp đến giờ thực hiện" : state === "completed" ? "Đã hoàn thành" : task.team ? `Đội ${task.team}` : "Trong ca hôm nay"}
-                  </p>
-                </div>
-              </div>
-            );
-          })
-        ) : (
-          <div className="flex min-h-56 flex-col items-center justify-center text-center">
-            <CheckCircle2 size={28} className="mb-2 text-positive-light dark:text-positive-dark" />
-            <p className="text-sm font-medium text-text-light dark:text-text-dark">Ca làm việc đã sẵn sàng</p>
-            <p className="mt-1 text-xs text-text-muted-light dark:text-text-muted-dark">Chưa có đầu việc nào cần xử lý.</p>
-          </div>
-        )}
-      </div>
-      <button type="button" onClick={onOpenAll} className="flex w-full items-center justify-between border-t border-border-light px-5 py-3 text-xs font-semibold text-primary transition-colors hover:bg-primary/5 dark:border-border-dark">
-        Mở danh sách công việc <ArrowRight size={14} />
-      </button>
-    </Surface>
-  );
-};
-
-const PeakHoursChart = ({ peakHours, onOpen }) => {
+const PeakHoursChart = ({ peakHours }) => {
   const chartData = peakHours.map((item) => ({
     ...item,
     label: `${item.hour}h`,
@@ -277,10 +160,10 @@ const PeakHoursChart = ({ peakHours, onOpen }) => {
 
   return (
     <Surface className="overflow-hidden">
-      <SectionHeader title="Lượt check-in theo giờ" subtitle="Hôm nay · 05:00–21:00" action="Xem lịch sử" onAction={onOpen} />
-      <button type="button" onClick={onOpen} className="block w-full px-4 pb-4 pt-5 text-left transition-colors hover:bg-background-light/60 dark:hover:bg-white/[0.02] sm:px-5">
-        <div className="w-full overflow-x-auto" role="img" aria-label={`Biểu đồ check-in hôm nay, tổng ${chartData.reduce((sum, item) => sum + item.count, 0)} lượt`}>
-          <div className="h-64 min-w-[640px] w-full text-primary">
+      <SectionHeader title="Lượt check-in theo giờ" subtitle="Hôm nay · 05:00–21:00" />
+      <div className="block w-full px-4 pb-4 pt-5 sm:px-5">
+        <div className="w-full min-w-0" role="img" aria-label={`Biểu đồ check-in hôm nay, tổng ${chartData.reduce((sum, item) => sum + item.count, 0)} lượt`}>
+          <div className="h-64 min-w-0 w-full text-primary">
             <ResponsiveContainer
               width="100%"
               height="100%"
@@ -292,7 +175,8 @@ const PeakHoursChart = ({ peakHours, onOpen }) => {
                   dataKey="label"
                   tickLine={false}
                   axisLine={{ stroke: "currentColor", opacity: 0.16 }}
-                  interval={0}
+                  interval="preserveStartEnd"
+                  minTickGap={8}
                   tick={({ x, y, payload }) => (
                     <text x={x} y={y + 14} textAnchor="middle" className="fill-text-muted-light text-[11px] dark:fill-text-muted-dark">
                       {payload.value}
@@ -312,34 +196,22 @@ const PeakHoursChart = ({ peakHours, onOpen }) => {
             </ResponsiveContainer>
           </div>
         </div>
-      </button>
+      </div>
     </Surface>
   );
 };
 
-const ActivityFeed = ({ title, subtitle, activities, mode, onOpen }) => (
+const ActivityFeed = ({ title, subtitle, activities, onOpen }) => (
   <Surface className="overflow-hidden">
-    <SectionHeader title={title} subtitle={subtitle} action="Xem chi tiết" onAction={onOpen} />
+    <SectionHeader title={title} subtitle={subtitle} action="Xem chi tiết" onAction={() => onOpen?.()} />
     <div className="px-4 sm:px-5">
-      {activities.length ? activities.slice(0, 5).map((activity) => {
-        const isOut = activity.type === "out";
-        const isRegistration = activity.type === "registration";
-        const isPayment = activity.type === "payment";
-        const Icon = mode === "pt" ? Dumbbell : mode === "sale" || isPayment ? Coins : isRegistration ? Users : isOut ? LogOut : LogIn;
-        return (
-          <button type="button" onClick={() => onOpen?.(activity)} key={`${activity.type}-${activity.id}`} className="grid w-full grid-cols-[34px_1fr_auto] items-center gap-3 border-b border-border-light py-3 text-left last:border-b-0 dark:border-border-dark">
-            <span className="flex size-8 items-center justify-center rounded-full bg-background-light text-text-muted-light dark:bg-background-dark dark:text-text-muted-dark">
-              <Icon size={15} />
-            </span>
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-text-light dark:text-text-dark">{activity.customerName}</p>
-              <p className="mt-0.5 truncate text-xs text-text-muted-light dark:text-text-muted-dark">{activity.note || (isOut ? "Check-out" : "Check-in thành công")}</p>
-            </div>
-            <time className="text-xs tabular-nums text-text-muted-light dark:text-text-muted-dark">{activity.time}</time>
-          </button>
-        );
-      }) : (
-        <button type="button" onClick={onOpen} className="flex min-h-52 w-full flex-col items-center justify-center text-center">
+      {activities.length ? activities.slice(0, 5).map(activity => (
+        <button type="button" onClick={() => onOpen?.(activity)} key={`${activity.type}-${activity.id}`}
+          className="block w-full rounded-lg border-b border-border-light py-4 text-left transition-colors last:border-b-0 hover:bg-black/[0.02] dark:border-border-dark dark:hover:bg-white/[0.03]">
+          <DashboardActivityContent activity={activity} />
+        </button>
+      )) : (
+        <button type="button" onClick={() => onOpen?.()} className="flex min-h-52 w-full flex-col items-center justify-center text-center">
           <Clock3 size={26} className="mb-2 text-text-muted-light dark:text-text-muted-dark" />
           <p className="text-sm text-text-muted-light dark:text-text-muted-dark">Chưa có hoạt động gần đây.</p>
         </button>
@@ -401,6 +273,7 @@ const AttentionPanel = ({ items }) => (
   <Surface className="overflow-hidden">
     <SectionHeader title="Cần chú ý" subtitle="Các mục nên kiểm tra tiếp theo" />
     <div className="px-4 sm:px-5">
+      {items.length === 0 && <p className="py-6 text-center text-sm text-text-muted-light dark:text-text-muted-dark">Chưa có mục cần chú ý.</p>}
       {items.map((item, index) => (
         <button key={item.title} type="button" onClick={item.onClick} className="grid w-full grid-cols-[28px_1fr_16px] items-center gap-3 border-b border-border-light py-3 text-left last:border-b-0 dark:border-border-dark">
           <span className="text-lg font-medium tabular-nums text-border-dark dark:text-border-light">0{index + 1}</span>
@@ -412,13 +285,14 @@ const AttentionPanel = ({ items }) => (
   </Surface>
 );
 
-const IssuesPanel = ({ stats, onOpen }) => {
+const IssuesPanel = ({ stats, role, onTasks, onPayment, onExpiring }) => {
+  const navigate = useNavigate();
   const items = [
     {
       key: "expiring",
-      count: stats.expiringContracts7Days,
-      title: `${stats.expiringContracts7Days} hợp đồng sắp hết hạn`,
-      caption: "Trong 7 ngày tới",
+      count: stats.contractAttention?.length || 0,
+      title: `${stats.contractAttention?.length || 0} ${["pm", "pt"].includes(role) ? "gói theo buổi" : ["sm", "sale"].includes(role) ? "gói theo tháng" : "hợp đồng"} cần gia hạn`,
+      caption: ["pm", "pt"].includes(role) ? "Hết hạn trong 14 ngày hoặc còn tối đa 3 buổi" : "Hết hạn trong 14 ngày tới",
       dotClass: "bg-red-500",
     },
     {
@@ -429,20 +303,21 @@ const IssuesPanel = ({ stats, onOpen }) => {
       dotClass: "bg-orange-500",
     },
     {
-      key: "inactive",
-      count: stats.longAbsentCount,
-      title: `${stats.longAbsentCount} hội viên chưa quay lại trên 14 ngày`,
-      caption: "Có nguy cơ ngừng tập",
+      key: "tasks", count: stats.pendingTasksCount,
+      title: `${stats.pendingTasksCount} công việc chưa hoàn thành`, caption: "Theo bộ phận được phân công",
       dotClass: "bg-amber-400",
     },
-  ].filter((item) => Number(item.count) > 0);
+    { key: "stock", count: stats.stockAttention?.length || 0,
+      title: `${stats.stockAttention?.length || 0} sản phẩm tồn kho thấp`,
+      caption: "Cần kiểm tra và bổ sung hàng", dotClass: "bg-amber-400" },
+  ].filter((item) => Number(item.count) > 0 && dashboardIssueKeys(role).includes(item.key));
 
   return (
     <Surface className="overflow-hidden">
-      <SectionHeader title="Việc cần xử lý" subtitle="Ưu tiên theo mức độ ảnh hưởng" action="Xem tất cả" onAction={onOpen} />
+      <SectionHeader title="Việc cần xử lý" subtitle="Ưu tiên theo mức độ ảnh hưởng" />
       <div className="px-4 sm:px-5">
         {items.length ? items.map((item) => (
-          <button key={item.key} type="button" onClick={onOpen} className="grid w-full grid-cols-[10px_1fr_16px] items-center gap-3 border-b border-border-light py-4 text-left transition-colors last:border-b-0 hover:bg-background-light/60 dark:border-border-dark dark:hover:bg-white/[0.02]">
+          <button key={item.key} type="button" onClick={item.key === 'tasks' ? onTasks : item.key === 'payment' ? onPayment : item.key === 'stock' ? () => navigate('/products/inventory') : onExpiring} className="grid w-full grid-cols-[10px_1fr_16px] items-center gap-3 border-b border-border-light py-4 text-left transition-colors last:border-b-0 hover:bg-background-light/60 dark:border-border-dark dark:hover:bg-white/[0.02]">
             <span className={`size-2.5 rounded-full ${item.dotClass}`} aria-hidden="true" />
             <span className="min-w-0">
               <strong className="block text-pretty text-sm font-medium text-text-light dark:text-text-dark">{item.title}</strong>
@@ -451,12 +326,8 @@ const IssuesPanel = ({ stats, onOpen }) => {
             <ArrowRight size={14} className="text-text-muted-light dark:text-text-muted-dark" />
           </button>
         )) : (
-          <p className="py-6 text-center text-sm text-text-muted-light dark:text-text-muted-dark">Không có việc nào cần xử lý ngay.</p>
+          <p className="py-6 text-center text-sm text-text-muted-light dark:text-text-muted-dark">Không có việc tồn trong các nhóm được phân công.</p>
         )}
-      </div>
-      <div className="flex items-center gap-2 border-t border-border-light px-4 py-3 text-xs text-text-muted-light dark:border-border-dark dark:text-text-muted-dark sm:px-5">
-        <CheckCircle2 size={15} className="shrink-0 text-positive-light dark:text-positive-dark" />
-        <span>Không có vấn đề vận hành nghiêm trọng</span>
       </div>
     </Surface>
   );
@@ -497,7 +368,7 @@ const RevenueByPackagePanel = ({ data, onOpen }) => {
 
   return (
     <Surface className="overflow-hidden">
-      <SectionHeader title="Doanh thu theo gói tập" subtitle={`Tháng này · ${formatCompactCurrency(totalRevenue)}`} action="Xem báo cáo" onAction={onOpen} />
+      <SectionHeader title="Doanh thu theo gói tập" subtitle={`Tháng này · ${formatCompactCurrency(totalRevenue)}`} action={onOpen ? "Xem chi tiết" : undefined} onAction={onOpen} />
       <div className="px-4 py-2 sm:px-5">
         {data.length ? data.slice(0, 5).map((item) => (
           <button key={item.packageName} type="button" onClick={onOpen} className="block w-full py-3 text-left">
@@ -519,8 +390,8 @@ const RevenueByPackagePanel = ({ data, onOpen }) => {
 
 const ProgressPanel = ({ title, achieved, target, percentage, secondary, onOpen }) => (
   <Surface className="overflow-hidden">
-    <SectionHeader title={title} subtitle="Tiến độ trong tháng hiện tại" action="Xem chi tiết" onAction={onOpen} />
-    <button type="button" onClick={onOpen} className="block w-full px-5 py-5 text-left transition-colors hover:bg-background-light/60 dark:hover:bg-white/[0.02]">
+    <SectionHeader title={title} subtitle="Tiến độ trong tháng hiện tại" action={onOpen ? "Xem chi tiết" : undefined} onAction={onOpen} />
+    <button type="button" disabled={!onOpen} onClick={onOpen} className="block w-full disabled:cursor-default px-5 py-5 text-left transition-colors hover:bg-background-light/60 dark:hover:bg-white/[0.02]">
       <div className="flex items-end justify-between gap-4">
         <div><strong className="text-3xl font-semibold tabular-nums text-text-light dark:text-text-dark">{percentage}%</strong><p className="mt-1 text-xs text-text-muted-light dark:text-text-muted-dark">{secondary}</p></div>
         <p className="text-right text-xs text-text-muted-light dark:text-text-muted-dark"><b className="block text-sm font-semibold text-text-light dark:text-text-dark">{achieved} / {target}</b>mục tiêu</p>
@@ -540,11 +411,14 @@ const RoleDashboardView = ({
   onOpenCustomers,
   onOpenCheckIns,
   onOpenWorkouts,
-  onTasksChanged,
+  onOpenLongAbsent,
+  onOpenPackageRevenue,
+  onOpenActivities,
 }) => {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const navigate = useNavigate();
-  const role = user?.role || "staff";
+  const role = user?.role || "";
+  const [showTeamKpi, setShowTeamKpi] = useState(false);
   const isCentral = role === "admin" || role === "accountant";
   const isPT = Boolean(dashboardData?.isPT);
   const isSale = Boolean(dashboardData?.isSale);
@@ -606,17 +480,11 @@ const RoleDashboardView = ({
           { title: `${Math.max(0, dashboardData.saleStats.newContracts.target - dashboardData.saleStats.newContracts.achieved)} hợp đồng mới`, caption: "Khoảng cách tới mục tiêu tháng", onClick: () => navigate("/leads") },
           { title: `${Math.max(0, dashboardData.saleStats.renewContracts.target - dashboardData.saleStats.renewContracts.achieved)} gói gia hạn`, caption: "Cần hoàn thành trong tháng", onClick: () => navigate("/leads") },
         ]
-    : isCentral
-      ? [
-          { title: `${stats.expiringContracts7Days} hợp đồng sắp hết hạn`, caption: "Trong 7 ngày tới", onClick: () => navigate("/customers") },
-          { title: `${stats.paymentAttentionCount} thanh toán cần kiểm tra`, caption: "Hồ sơ cọc hoặc chưa thanh toán", onClick: () => navigate("/customers") },
-          { title: `${stats.activeMembers} hội viên còn hiệu lực`, caption: `${stats.newContractsThisMonth} mới · ${stats.renewContractsThisMonth} gia hạn trong tháng`, onClick: onOpenCustomers },
-        ]
-      : [
-          { title: stats.pendingTasksCount ? `${stats.pendingTasksCount} công việc chưa hoàn thành` : "Công việc ca đã hoàn thành", caption: "Theo danh sách vận hành hôm nay", onClick: onOpenTasks },
-          { title: `${stats.expiringContracts7Days} hợp đồng sắp hết hạn`, caption: "Cần chăm sóc trong 7 ngày tới", onClick: () => navigate("/customers") },
-          { title: `${stats.paymentAttentionCount} thanh toán cần kiểm tra`, caption: "Hồ sơ cọc hoặc chưa thanh toán", onClick: () => navigate("/customers") },
-        ];
+    : [
+        { key: 'payment', count: stats.paymentAttentionCount, title: `${stats.paymentAttentionCount} thanh toán cần kiểm tra`, caption: 'Hồ sơ cọc hoặc chưa thanh toán', onClick: () => navigate(hasPermission('customer.read') ? '/customers?paymentStatus=attention' : '/reports/revenue') },
+        { key: 'expiring', count: stats.expiringContracts7Days, title: `${stats.expiringContracts7Days} hợp đồng sắp hết hạn`, caption: 'Tổng hợp trong 7 ngày tới', onClick: () => navigate('/customers?status=expiring') },
+        { key: 'tasks', count: stats.pendingTasksCount, title: `${stats.pendingTasksCount} công việc chưa hoàn thành`, caption: 'Theo bộ phận được phân công', onClick: onOpenTasks },
+      ].filter(item => dashboardIssueKeys(role).includes(item.key) && item.count > 0);
 
   return (
     <div className="space-y-5">
@@ -629,35 +497,57 @@ const RoleDashboardView = ({
       </div>
 
       <MetricStrip items={metrics} />
+      {showTeamKpi && dashboardData.teamKpi && <BaseModal title={`KPI nhóm ${role === 'pm' ? 'PT' : 'Sale'}`} onClose={() => setShowTeamKpi(false)}>
+        <p className="text-text-light dark:text-text-dark">Tháng {dashboardData.teamKpi.month}/{dashboardData.teamKpi.year} · {dashboardData.teamKpi.memberCount} nhân viên</p>
+        <p className="text-2xl font-semibold tabular-nums">{dashboardData.teamKpi.percentage}% chỉ tiêu nhóm</p>
+        <div className="space-y-3">{Object.entries(dashboardData.teamKpi.metrics || {}).map(([key, item]) => <p key={key} className="text-sm">{{ sessions: 'Buổi dạy', revenue: 'Doanh thu bán gói', newContracts: 'Hợp đồng mới', renewContracts: 'Tái ký' }[key]}: {formatCurrency(item.achieved)} / {item.configured ? formatCurrency(item.target) : 'Chưa giao chỉ tiêu'}{item.configured ? ` · ${item.percentage}%` : ''}</p>)}</div>
+        <p className="text-sm text-text-muted-light dark:text-text-muted-dark">Đạt {formatCurrency(dashboardData.teamKpi.achieved)} / {formatCurrency(dashboardData.teamKpi.target)} {role === 'pm' ? 'buổi' : 'đ'}. Chỉ tiêu nhóm là tổng chỉ tiêu của các nhân viên đang hoạt động trong bộ phận.</p>
+      </BaseModal>}
+
+      {isPT && dashboardData.ptStats?.revenue && <ProgressPanel title="Doanh thu bán gói PT" achieved={`${formatCurrency(dashboardData.ptStats.revenue.achieved)}đ`} target={dashboardData.ptStats.revenue.configured ? `${formatCurrency(dashboardData.ptStats.revenue.target)}đ` : 'Chưa giao chỉ tiêu'} percentage={dashboardData.ptStats.revenue.percentage} secondary="Thực thu gói PT do bạn bán, trừ hoàn tiền; không tính theo số buổi dạy." />}
+      {isSale && <div className="grid gap-4 sm:grid-cols-2">{[['newContracts', 'Hợp đồng mới'], ['renewContracts', 'Hợp đồng tái ký']].map(([key, label]) => { const item = dashboardData.saleStats?.[key]; return item ? <ProgressPanel key={key} title={label} achieved={item.achieved} target={item.target} percentage={item.percentage} secondary={`Còn thiếu ${item.remaining ?? Math.max(0, item.target - item.achieved)} hợp đồng`} /> : null; })}</div>}
+      {role === 'sale' && <SaleSuggestions />}
+      {dashboardData.teamKpi && (
+        <ProgressPanel title={`KPI tổng nhóm ${role === 'pm' ? 'PT' : 'Sale'}`}
+          achieved={role === 'pm' ? dashboardData.teamKpi.achieved : `${formatCurrency(dashboardData.teamKpi.achieved)}đ`}
+          target={role === 'pm' ? dashboardData.teamKpi.target : `${formatCurrency(dashboardData.teamKpi.target)}đ`}
+          percentage={dashboardData.teamKpi.percentage}
+          onOpen={() => setShowTeamKpi(true)}
+          secondary={`${dashboardData.teamKpi.memberCount} nhân viên · Tháng ${dashboardData.teamKpi.month}/${dashboardData.teamKpi.year}`} />
+      )}
+      {(isPT || isSale || role === "pm" || role === "sm" || role === "om" || role === "reception") && !hasRevenueMetric && <IssuesPanel stats={stats} role={role} onTasks={onOpenTasks}
+        onPayment={() => navigate('/customers?paymentStatus=attention')} onExpiring={() => navigate('/notifications')} />}
+
 
       {hasRevenueMetric && !isPT && !isSale ? (
         <>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
-            <PeakHoursChart peakHours={peakHours} onOpen={onOpenCheckIns} />
-            <IssuesPanel stats={stats} onOpen={onOpenCustomers} />
+            <PeakHoursChart peakHours={peakHours} />
+            <div className="space-y-4">
+              {hasPermission('team_task.read') && <ShiftNotesCard stats={stats} onOpen={onOpenTasks} />}
+              <IssuesPanel stats={stats} role={role} onTasks={onOpenTasks}
+                onPayment={() => navigate(hasPermission('customer.read') ? '/customers?paymentStatus=attention' : '/reports/revenue')}
+                onExpiring={() => navigate('/notifications')} />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-            <LongAbsentMembersPanel members={stats.longAbsentMembers} total={stats.longAbsentCount} onOpen={onOpenCustomers} />
-            <RevenueByPackagePanel data={stats.revenueByPackage} onOpen={onOpenRevenue} />
-            <ActivityFeed title="Hoạt động gần đây" subtitle="Đăng ký, thanh toán và check-in" activities={activities} onOpen={(activity) => {
-              if (activity?.type === "registration") onOpenCustomers();
-              else if (activity?.type === "payment") onOpenRevenue();
-              else onOpenCheckIns();
-            }} />
+            <LongAbsentMembersPanel members={stats.longAbsentMembers} total={stats.longAbsentCount} onOpen={onOpenLongAbsent} />
+            <RevenueByPackagePanel data={stats.revenueByPackage} onOpen={onOpenPackageRevenue} />
+            <ActivityFeed title="Hoạt động gần đây" subtitle="Đăng ký, thanh toán và check-in" activities={activities} onOpen={onOpenActivities} />
           </div>
         </>
       ) : (
         <>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)]">
             {isPT ? (
-              <ActivityFeed title="Buổi dạy gần đây" subtitle="Các buổi tập đã được ghi nhận" activities={activities} mode="pt" onOpen={onOpenWorkouts} />
+              <ActivityFeed title="Buổi dạy gần đây" subtitle="Các buổi tập đã được ghi nhận" activities={activities} onOpen={onOpenActivities} />
             ) : isSale ? (
-              <ActivityFeed title="Hợp đồng gần đây" subtitle="Hoạt động bán hàng mới nhất" activities={activities} mode="sale" onOpen={() => navigate("/leads")} />
+              <ActivityFeed title="Hợp đồng gần đây" subtitle="Hoạt động bán hàng mới nhất" activities={activities} onOpen={onOpenActivities} />
             ) : (
-              <PeakHoursChart peakHours={peakHours} onOpen={onOpenCheckIns} />
+              <PeakHoursChart peakHours={peakHours} />
             )}
-            {isCentral ? <AttentionPanel items={attentionItems} /> : <TasksPanel enabled onOpenAll={onOpenTasks} onChanged={onTasksChanged} />}
+            {isCentral ? <AttentionPanel items={attentionItems} /> : <ShiftNotesCard stats={stats} onOpen={onOpenTasks} />}
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

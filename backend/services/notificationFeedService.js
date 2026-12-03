@@ -1,5 +1,12 @@
+const { ensureDailyTeamTasks } = require('./dailyTeamTaskService');
+const { staffKpi } = require("./staffKpiService");
+const { isTaskOverdue } = require("./teamTaskLifecycle");
+const { loadTeamKpi } = require('./teamKpiService');
+const { loadExpiringContracts, canReceiveStock, canReceiveExpiry } = require('./notificationPolicyService');
+const { loadSaleSuggestions, SALE_ROLES } = require("./saleSuggestionService");
 const { startOfMonth, endOfMonth, differenceInDays } = require("date-fns");
-const { getVisibleTeams } = require("./teamTaskAccessService");
+const { recipientQuery } = require("./teamTaskAccessService");
+const { taskDeadline } = require("./teamTaskLifecycle");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -23,21 +30,23 @@ const getShiftStartTime = (timeSlot) => {
   return { hour, minute };
 };
 
-const loadExpiringCustomerNotifications = async ({ Customer, now }) => {
+const loadExpiringCustomerNotifications = async ({ Customer, CustomerPackage, now }) => {
   const fourteenDaysLater = new Date(now.getTime() + 14 * DAY_MS);
-  const customers = await Customer.find({
-    startDate: { $lte: now },
-    endDate: { $gte: now, $lte: fourteenDaysLater },
-  })
-    .select("name phone packageType endDate code")
-    .sort({ endDate: 1 })
-    .limit(20)
-    .lean();
+  const range = { startDate: { $lte: now }, endDate: { $gte: now, $lte: fourteenDaysLater } };
+  const customers = CustomerPackage
+    ? (await CustomerPackage.find({ ...range, status: 'active', transferStatus: { $nin: ['transfer_pending', 'transferred_out'] } })
+      .select('customer packageName endDate')
+      .populate('customer', 'name phone code isDeleted')
+      .sort({ endDate: 1 }).limit(100).lean())
+      .filter(pkg => pkg.customer && !pkg.customer.isDeleted)
+      .map(pkg => ({ ...pkg.customer, notificationId: pkg._id, packageType: pkg.packageName, endDate: pkg.endDate }))
+    : await Customer.find(range).select('name phone packageType endDate code').sort({ endDate: 1 }).limit(20).lean();
 
   return customers.map((customer) => {
     const daysLeft = Math.ceil((new Date(customer.endDate) - now) / DAY_MS);
     return {
-      id: customer._id,
+      id: customer.notificationId || customer._id,
+      customerId: customer._id,
       type: "expiring_customer",
       title: customer.name,
       subtitle: `${customer.phone} • ${customer.packageType}`,
@@ -49,48 +58,21 @@ const loadExpiringCustomerNotifications = async ({ Customer, now }) => {
   });
 };
 
-const loadTeamTaskNotifications = async ({ TeamTask, role, now }) => {
-  const visibleTeams = getVisibleTeams(role);
-  if (visibleTeams.length === 0) return [];
-
-  const vietnamTime = toVietnamTime(now);
-  let currentHour = vietnamTime.getHours();
-  if (currentHour < 5) currentHour += 24;
-  const currentTotalMinutes = currentHour * 60 + vietnamTime.getMinutes();
-  const today = [
-    vietnamTime.getFullYear(),
-    String(vietnamTime.getMonth() + 1).padStart(2, "0"),
-    String(vietnamTime.getDate()).padStart(2, "0"),
-  ].join("-");
-
-  const tasks = await TeamTask.find({
-    date: today,
-    isCompleted: false,
-    team: visibleTeams.length === 1 ? visibleTeams[0] : { $in: visibleTeams },
-  }).lean();
-
-  return tasks
-    .map((task) => {
-      const startTime = getShiftStartTime(task.timeSlot);
-      if (!startTime) return null;
-      const sortMinutes = startTime.hour * 60 + startTime.minute;
-      const difference = sortMinutes - currentTotalMinutes;
-      if (difference > 15) return null;
-      return {
-        id: task._id,
-        type: "team_task",
-        title: `Công việc lúc ${task.timeSlot}`,
-        subtitle: task.task,
-        daysLeft: 0,
-        endDate: task.createdAt,
-        code: "TASK",
-        severity: difference <= 0 ? "high" : "medium",
-        sortMinutes,
-      };
-    })
-    .filter(Boolean)
-    .sort((left, right) => left.sortMinutes - right.sortMinutes)
-    .map(({ sortMinutes, ...notification }) => notification);
+const loadTeamTaskNotifications = async ({ TeamTask, DailyTaskTemplate, user, now }) => {
+  await ensureDailyTeamTasks({ models: { TeamTask, DailyTaskTemplate }, user, now });
+  const tasks = await TeamTask.find({ ...recipientQuery(user), date: { $lte: new Date(+now + 7 * 3600000).toISOString().slice(0, 10) }, isCompleted: false, closedAt: null, deletedAt: null }).lean();
+  return tasks.flatMap(task => {
+    const deadline = taskDeadline(task);
+    if (!deadline) return [];
+    const minutes = (+deadline - +now) / 60000;
+    const remind = task.remindBeforeMinutes === undefined ? 15 : task.remindBeforeMinutes;
+    const notifications = [];
+    const base = { type: 'team_task', taskId: task._id, date: task.date, subtitle: task.task, daysLeft: 0, endDate: deadline, code: 'TASK', team: task.team };
+    if (minutes < 0) notifications.push({ ...base, id: `${task._id}:overdue`, title: `Việc quá hạn ngày ${task.date} lúc ${task.timeSlot}`, severity: 'high' });
+    else if (remind !== null && minutes <= remind) notifications.push({ ...base, id: `${task._id}:upcoming`, title: `Sắp đến hạn lúc ${task.timeSlot}`, severity: 'medium' });
+    if (task.manualRemindedAt && +new Date(task.manualRemindedAt) > +now - 86400000) notifications.push({ ...base, id: `${task._id}:manual:${+new Date(task.manualRemindedAt)}`, title: `Người giao nhắc lại: ${task.timeSlot}`, severity: 'high' });
+    return notifications;
+  });
 };
 
 const resolveKpiMetric = (role) => {
@@ -106,63 +88,24 @@ const loadKpiNotification = async ({ models, user, now }) => {
   const daysLeft = differenceInDays(monthEnd, now) + 1;
   if (daysLeft > 7) return null;
 
-  const currentMonth = now.getMonth() + 1;
-  const currentYear = now.getFullYear();
-  const [setting, target] = await Promise.all([
-    models.Setting.findOne().lean(),
-    models.KPITarget.findOne({
-      staff: user._id,
-      month: currentMonth,
-      year: currentYear,
-    }).lean(),
-  ]);
-  let percentage;
-  if (metric === "pt") {
-    const sessionTarget = target?.ptSessionTarget !== undefined
-      ? target.ptSessionTarget
-      : setting?.ptMonthlySessionTarget || 80;
-    const actual = await models.WorkoutSession.countDocuments({
-      pt: user._id,
-      status: "completed",
-      date: { $gte: startOfMonth(now), $lte: monthEnd },
-    });
-    percentage = sessionTarget > 0 ? (actual / sessionTarget) * 100 : 100;
+  let metrics;
+  if (['sm', 'pm'].includes(user.role)) {
+    const team = await loadTeamKpi({ models, role: user.role, now });
+    metrics = team.metrics;
   } else {
-    const revenueTarget = target?.saleRevenueTarget !== undefined
-      ? target.saleRevenueTarget
-      : setting?.saleMonthlyRevenueTarget || 100000000;
-    const packages = await models.CustomerPackage.find({
-      assignedStaff: user._id,
-      createdAt: { $gte: startOfMonth(now), $lte: monthEnd },
-    }).select("_id").lean();
-    const revenue = await models.Transaction.aggregate([
-      {
-        $match: {
-          status: "success",
-          $or: [
-            { staff: user._id },
-            { customerPackage: { $in: packages.map((item) => item._id) } },
-          ],
-          createdAt: { $gte: startOfMonth(now), $lte: monthEnd },
-        },
-      },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]);
-    const actual = revenue[0]?.total || 0;
-    percentage = revenueTarget > 0 ? (actual / revenueTarget) * 100 : 100;
+    const vn = new Date(+now + 7 * 3600000);
+    const kpi = await staffKpi({ models, staffId: user._id, role: metric, month: vn.getUTCMonth() + 1, year: vn.getUTCFullYear() });
+    metrics = metric === 'pt' ? { sessions: kpi, revenue: kpi.revenue } : kpi;
   }
-
-  if (percentage >= 50) return null;
-  return {
-    id: "kpi_warning",
-    type: "kpi_warning",
-    title: "Cảnh báo chỉ tiêu KPI",
-    subtitle: `Bạn mới hoàn thành ${Math.round(percentage)}% chỉ tiêu tháng này. Còn ${daysLeft} ngày để đạt mục tiêu!`,
-    severity: "high",
-  };
+  const labels = { sessions: 'buổi dạy', revenue: 'doanh thu', newContracts: 'hợp đồng mới', renewContracts: 'tái ký' };
+  const missing = Object.entries(metrics || {}).filter(([, value]) => value.configured && value.percentage < 50).map(([key, value]) => `${labels[key]} ${value.percentage}%`);
+  if (!missing.length) return null;
+  return { id: 'kpi_warning', type: 'kpi_warning', title: ['sm', 'pm'].includes(user.role) ? 'Cảnh báo KPI nhóm' : 'Cảnh báo chỉ tiêu KPI', subtitle: `Chỉ tiêu còn thấp: ${missing.join(', ')}. Còn ${daysLeft} ngày.`, severity: 'high' };
 };
 
 const resolveCommissionTypes = ({ role, canReadCommissions, canReadAllCommissions }) => {
+  if (role === "sm") return canReadCommissions ? ["sale"] : [];
+  if (role === "pm") return canReadCommissions ? ["pt"] : [];
   if (canReadAllCommissions) return ["pt", "sale"];
   if (!canReadCommissions) return [];
   if (["pt", "pm"].includes(role)) return ["pt"];
@@ -247,25 +190,43 @@ const safelyLoad = async (label, loader, fallback) => {
 
 const buildNotificationFeed = async ({ models, user, capabilities, now = new Date() }) => {
   const notifications = [];
-  if (capabilities.canReadCustomers) {
-    notifications.push(...await loadExpiringCustomerNotifications({ Customer: models.Customer, now }));
+  if (capabilities.canReadCustomers && canReceiveExpiry(user.role)) {
+    if (models.CustomerPackage && models.Package) {
+      const contracts = await loadExpiringContracts({ models, user, now });
+      notifications.push(...contracts.map(pkg => ({
+        id: String(pkg._id), customerId: pkg.customer._id, type: 'expiring_customer',
+        title: pkg.customer.name, code: pkg.customer.code, daysLeft: pkg.daysLeft,
+        path: `/customers?id=${pkg.customer._id}&search=${encodeURIComponent(pkg.customer.code || '')}`,
+        endDate: pkg.endDate, packageKind: pkg.kind, remainingSessions: pkg.remainingSessions,
+        subtitle: `${pkg.packageName} · ${pkg.daysLeft} ngày còn lại${pkg.kind === 'session' ? ` · ${pkg.remainingSessions || 0} buổi còn lại` : ''}`,
+        severity: pkg.daysLeft <= 3 || (pkg.kind === 'session' && pkg.remainingSessions <= 1) ? 'high' : 'medium',
+      })));
+      if (SALE_ROLES.includes(user.role) && models.CheckIn) {
+        const suggestions = await loadSaleSuggestions({ models, user, now });
+        notifications.push(...suggestions.filter(item => item.type !== 'sale_renewal'));
+      }
+    } else {
+      notifications.push(...await loadExpiringCustomerNotifications({ Customer: models.Customer, CustomerPackage: models.CustomerPackage, now }));
+    }
   }
   if (capabilities.canReadTeamTasks) {
     notifications.push(...await loadTeamTaskNotifications({
       TeamTask: models.TeamTask,
-      role: user.role,
+      DailyTaskTemplate: models.DailyTaskTemplate,
+      user,
       now,
     }));
   }
 
-  const kpi = await safelyLoad("KPI", () => loadKpiNotification({ models, user, now }), null);
+  const kpi = ["sm", "pm"].includes(user.role) && !capabilities.canReadTeamKpi ? null
+    : await safelyLoad("KPI", () => loadKpiNotification({ models, user, now }), null);
   if (kpi) notifications.push(kpi);
   notifications.push(...await safelyLoad(
     "hoa hồng",
     () => loadCommissionNotifications({ CommissionPeriod: models.CommissionPeriod, user, capabilities, now }),
     []
   ));
-  if (capabilities.canReadInventory) {
+  if (capabilities.canReadInventory && canReceiveStock(user.role)) {
     notifications.push(...await safelyLoad(
       "tồn kho",
       () => loadStockNotifications({ Product: models.Product, Setting: models.Setting }),
@@ -285,6 +246,7 @@ const buildNotificationFeed = async ({ models, user, capabilities, now = new Dat
 
 module.exports = {
   buildNotificationFeed,
+  loadStockNotifications,
   getShiftStartTime,
   resolveCommissionTypes,
   resolveKpiMetric,

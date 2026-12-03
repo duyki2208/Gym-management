@@ -142,3 +142,79 @@ input[type="number"] {
 .dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: #3f424d;
 }
+
+/* Keep the member list toolbar, table and controls in one dark surface. */
+.dark .customer-list-panel {
+  background-color: #1e1f26 !important;
+}
+.dark .customer-list-panel .customer-filter-control {
+  background-color: #25262e !important;
+  color: #f3f4f6 !important;
+  border-color: #353640 !important;
+}
+.dark .customer-list-panel .customer-filter-control.border-primary {
+  background-color: rgba(19, 236, 128, 0.1) !important;
+  border-color: rgba(19, 236, 128, 0.4) !important;
+}
+.dark .customer-list-panel table + div {
+  background-color: #1e1f26 !important;
+}
+.customer-list-panel .customer-filter-control:focus-visible {
+  outline: 2px solid #13ec80;
+  outline-offset: 2px;
+}
+
+/* Shared table headings: compact labels on a distinct neutral band. */
+.app-table-header,
+.app-table-header > tr,
+.app-table-header > tr > th {
+  background-color: #f6f8f7 !important;
+  color: #374151 !important;
+  border-color: #e5e7eb !important;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.app-table-header {
+  border-bottom: 1px solid #e5e7eb;
+}
+.app-table-header > tr > th {
+  height: 44px;
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 500 !important;
+}
+.dark .app-table-header,
+.dark .app-table-header > tr,
+.dark .app-table-header > tr > th {
+  background-color: #18191f !important;
+  color: #d1d5db !important;
+  border-color: #2d2f36 !important;
+}
+
+/* Freeze permission labels while role columns scroll, with aligned row heights. */
+.permission-matrix {
+  --permission-label-width: 180px;
+  scrollbar-width: auto;
+}
+.permission-matrix table {
+  min-width: calc(var(--permission-label-width) + 1152px);
+}
+.permission-matrix-label {
+  width: var(--permission-label-width);
+}
+.permission-matrix::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.permission-matrix::-webkit-scrollbar-thumb {
+  background: #9ca3af;
+  border-radius: 8px;
+}
+.dark .permission-matrix::-webkit-scrollbar-thumb {
+  background: #525560;
+}
+@media (min-width: 640px) {
+  .permission-matrix { --permission-label-width: 260px; }
+}

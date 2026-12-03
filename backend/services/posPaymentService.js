@@ -1,6 +1,10 @@
 const { isReplicaSetConnected } = require("../utils/dbTransaction");
 
 const MAX_TRANSACTION_ATTEMPTS = 3;
+const inventory = require("./inventoryLedgerService");
+const inventoryPos = require("./inventoryPosBridge");
+const observationService = require("./inventoryPaymentObservation");
+const shiftBridge = require("./operationalShiftBridge");
 
 class PaymentCompletionError extends Error {
   constructor(code, message, statusCode = 400) {
@@ -198,15 +202,24 @@ const persistPayment = async ({
   providerTransactionId,
   staffId,
   session,
+  observationId,
 }) => {
   const { SaleOrder, Transaction, Invoice, Product } = models;
+  const control = await inventory.lockControl(models, session);
+  if (control && !session) throw inventory.fail("MONGO_TRANSACTIONS_REQUIRED", "Kho đã khai mở, thanh toán cần transaction.", 503);
   const order = await findOrder(SaleOrder, orderId, session);
+  if (observationId) {
+    const observation = await inventory.inventoryModels(models.connection).InventoryPaymentObservation.findById(observationId).session(session);
+    if (observation?.status === 'settled') throw new PaymentCompletionError('PAYMENT_RECEIPT_CLOSED', 'Khoản thu đã được đối soát và đóng.', 409);
+  }
 
   if (!order) {
     throw new PaymentCompletionError("ORDER_NOT_FOUND", "Không tìm thấy đơn hàng", 404);
   }
 
-  if (order.status === "Đã huỷ") {
+  if (order.operationalTrackingVersion && !session) throw inventory.fail("SHIFT_TRANSACTION_REQUIRED", "Giao dịch có ca cần được xử lý an toàn.", 503);
+
+  if (order.status === "Đã huỷ" && !(control?.mode === "authoritative" && paymentProvider !== "manual")) {
     throw new PaymentCompletionError(
       "ORDER_CANCELLED",
       "Đơn hàng đã bị hủy trước khi nhận thanh toán",
@@ -223,6 +236,7 @@ const persistPayment = async ({
   }
 
   const wasPaid = order.status === "Đã thanh toán";
+  await inventoryPos.payment(models, order, control, session, staffId);
   const transactionResult = await ensureTransaction({
     Transaction,
     order,
@@ -244,10 +258,16 @@ const persistPayment = async ({
   // Status is deliberately written last in standalone mode. A crash before
   // this point leaves a retryable pending order instead of a false paid state.
   order.status = "Đã thanh toán";
+  order.paymentState = "received"; order.fulfillmentState = "sold";
+  if ((control || order.operationalTrackingVersion) && paymentProvider === 'manual' && !transactionResult.document.providerTransactionId) {
+    order.paymentState = 'review'; order.exceptionState = 'open';
+    await inventory.exception(models, { key: `manual-bank:${order._id}`, type: 'payment_manual_unmatched', sourceId: order._id, details: { transactionId: String(transactionResult.document._id), amount: transactionResult.document.amount } }, session);
+  }
   order.paidAt = order.paidAt || new Date();
-  order.paymentProvider = paymentProvider;
-  if (providerTransactionId) order.providerTransactionId = providerTransactionId;
+  order.paymentProvider = transactionResult.document.paymentProvider || paymentProvider;
+  if (transactionResult.document.providerTransactionId || providerTransactionId) order.providerTransactionId = transactionResult.document.providerTransactionId || providerTransactionId;
   await order.save(session ? { session } : {});
+  if (paymentProvider === "manual") await shiftBridge.manualConfirmation(models, order, staffId, session);
 
   return {
     order,
@@ -258,8 +278,9 @@ const persistPayment = async ({
   };
 };
 
-const completePosPayment = async ({
+const completePosPaymentInternal = async ({
   models,
+  observationId,
   orderId,
   amount,
   paymentMethod = "Chuyển khoản QR",
@@ -296,6 +317,7 @@ const completePosPayment = async ({
       providerTransactionId: normalizedProviderTransactionId,
       staffId,
       session,
+      observationId,
     });
 
   if (!connection || !isReplicaSetConnected(connection)) {
@@ -330,4 +352,25 @@ const completePosPayment = async ({
   throw lastError;
 };
 
+const closedReceiptResult = async (models, observation) => ({
+  order: await models.SaleOrder.findById(observation.orderId),
+  invoice: await models.Invoice.findOne({ type: 'pos', referenceId: observation.orderId }),
+  transaction: null, duplicate: true, repaired: false, receiptClosed: true,
+});
+const completePosPayment = async args => {
+  const provider = args.paymentProvider || 'manual';
+  const validEvent = provider !== 'manual' && Number.isSafeInteger(args.amount) && args.amount > 0 && typeof args.providerTransactionId === 'string' && args.providerTransactionId.trim();
+  const observation = validEvent ? await observationService.observe(args.models, { ...args, paymentProvider: provider, providerTransactionId: args.providerTransactionId.trim() }) : null;
+  if (observation?.conflict) throw new PaymentCompletionError('PAYMENT_EVENT_CONFLICT', 'Cùng mã giao dịch nhưng nội dung khác; đã ghi ngoại lệ để xác minh.', 409);
+  if (observation?.status === 'settled') return closedReceiptResult(args.models, observation);
+  try {
+    const result = await completePosPaymentInternal({ ...args, observationId: observation?._id });
+    if (observation) await observationService.markCompleted(args.models, observation, result);
+    return result;
+  } catch (error) {
+    if (error.code === 'PAYMENT_RECEIPT_CLOSED' && observation) return closedReceiptResult(args.models, observation);
+    await observationService.markReview(args.models, observation, error);
+    throw error;
+  }
+};
 module.exports = { completePosPayment, PaymentCompletionError };

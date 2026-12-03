@@ -21,12 +21,14 @@ const queryClient = new QueryClient({
 // Lazy load các trang để giảm initial bundle size & tăng tốc độ tải ứng dụng
 const Login = lazy(() => import('./pages/Login'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Notifications = lazy(() => import('./pages/Notifications'));
 const CustomerList = lazy(() => import('./pages/CustomerList'));
 const CheckIn = lazy(() => import('./pages/CheckIn'));
 const History = lazy(() => import('./pages/History'));
 const Packages = lazy(() => import('./pages/Packages'));
 const Staff = lazy(() => import('./pages/Staff'));
 const Reports = lazy(() => import('./pages/Reports'));
+const EndOfShiftReports = lazy(() => import('./pages/EndOfShiftReports'));
 const Commissions = lazy(() => import('./pages/Commissions'));
 const Settings = lazy(() => import('./pages/Settings'));
 const ProductsMain = lazy(() => import('./pages/ProductsMain'));
@@ -65,12 +67,14 @@ const App = () => {
                           <Suspense fallback={<PageLoader />}>
                             <Routes>
                             <Route path="/" element={<Dashboard />} />
+                            <Route path="/notifications" element={withPermission('notification.read', <Notifications />)} />
                             <Route path="/customers" element={withPermission('customer.read', <CustomerList />)} />
                             <Route path="/checkin" element={withPermission('checkin.use', <CheckIn />)} />
                             <Route path="/history" element={withPermission('checkin.use', <History />)} />
                             <Route path="/packages" element={<Packages />} />
                             <Route path="/staff" element={withPermission('staff.read', <Staff />)} />
                             <Route path="/reports/pt-sessions" element={<Reports />} />
+                            <Route path="/reports/end-of-shift" element={<EndOfShiftReports />} />
                             <Route path="/reports/*" element={withPermission('report.read_all', <Reports />)} />
                             <Route path="/commissions" element={withPermission('commission.read', <Commissions />)} />
                             <Route path="/settings" element={withPermission('settings.read', <Settings />)} />

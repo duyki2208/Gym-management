@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { productService, inventoryService } from '../services/productService';
 import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
@@ -7,6 +7,9 @@ import PageHeader from '../components/common/PageHeader';
 
 const ImportGoods = () => {
   const navigate = useNavigate();
+  const importRequest = useRef(null);
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
   const [products, setProducts] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   
@@ -52,26 +55,30 @@ const ImportGoods = () => {
   };
 
   const handleSave = async () => {
+    if (savingRef.current) return;
     if (importDetails.length === 0) {
       toast.error('Chưa có sản phẩm nào để nhập');
       return;
     }
+    savingRef.current = true; setSaving(true);
     try {
       const payload = {
         supplier: supplier || 'Nhà cung cấp lẻ',
         note,
         details: importDetails.map(d => ({
            product: d.product._id,
-           quantity: Number(d.quantity) || 1,
+           quantity: Number(d.quantity),
            importPrice: Number(d.importPrice) || 0
         }))
       };
-      await inventoryService.importGoods(payload);
+      const body = JSON.stringify(payload);
+      if (importRequest.current?.body !== body) importRequest.current = { body, key: crypto.randomUUID() };
+      await inventoryService.importGoods(payload, importRequest.current.key);
       toast.success('Nhập kho thành công!');
       navigate('/products');
-    } catch {
-      toast.error('Lỗi khi lưu phiếu nhập');
-    }
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Lỗi khi lưu phiếu nhập');
+    } finally { savingRef.current = false; setSaving(false); }
   };
 
   return (
@@ -82,7 +89,7 @@ const ImportGoods = () => {
         description="Lập phiếu nhập, cập nhật giá vốn và bổ sung số lượng tồn kho."
         icon={Download}
         actions={(
-         <button onClick={handleSave} className="flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-text-light transition-colors hover:bg-primary/90">
+         <button onClick={handleSave} disabled={saving} className="flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-text-light transition-colors hover:bg-primary/90">
              <Save size={20} />
              Lưu phiếu nhập
          </button>
@@ -156,7 +163,7 @@ const ImportGoods = () => {
             
             <div className="flex-1 overflow-y-auto mb-4 custom-scrollbar">
                 <table className="w-full text-left">
-                   <thead className="text-xs uppercase font-bold text-text-light dark:text-text-dark bg-background-light dark:bg-background-dark border-b border-border-light dark:border-border-dark">
+                   <thead className="app-table-header text-xs uppercase font-bold text-text-light dark:text-text-dark bg-background-light dark:bg-background-dark border-b border-border-light dark:border-border-dark">
                        <tr>
                            <th className="p-2">SẢN PHẨM</th>
                            <th className="p-2 w-24">SỐ LƯỢNG</th>

@@ -12,8 +12,8 @@ describe("team task object scope", () => {
   });
 
   test("managers cannot create tasks outside their mapped team", () => {
-    expect(resolveRequestedTeam("sm", "pt")).toBe("sale");
-    expect(resolveRequestedTeam("pm", "sale")).toBe("pt");
+    expect(resolveRequestedTeam("sm", "pt")).toBeNull();
+    expect(resolveRequestedTeam("pm", "sale")).toBeNull();
   });
 
   test("cross-team roles must select a valid team", () => {

@@ -46,11 +46,12 @@ exports.deductSession = async (req, res) => {
       return res.status(400).json({ message: "Idempotency-Key không hợp lệ" });
     }
     const result = await mutations.deductSession({ models: modelsFor(req), id: req.params.id, data: req.body, actorId: req.user._id, operationKey });
+    const remainingSessions = result.remainingSessions ?? result.customer.remainingSessions;
     if (!result.duplicate && result.customer.phone) queueService.enqueue("ZALO_NOTIFICATION", {
       phone: result.customer.phone, type: "workout_deduction",
-      message: `Kính chào ${result.customer.name}, buổi tập đã được ghi nhận. Số buổi còn lại: ${result.customer.remainingSessions}.`,
+      message: `Kính chào ${result.customer.name}, buổi tập đã được ghi nhận. Số buổi còn lại: ${remainingSessions}.`,
     });
-    res.status(201).json({ message: "Trừ buổi tập thành công", session: result.workout, remainingSessions: result.customer.remainingSessions });
+    res.status(201).json({ message: "Trừ buổi tập thành công", session: result.workout, remainingSessions });
   } catch (error) {
     res.status(error.statusCode || (error.code === 11000 ? 409 : 500)).json({ code: error.code, message: error.message });
   }

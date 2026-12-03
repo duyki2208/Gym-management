@@ -56,7 +56,7 @@ const PERMISSIONS = Object.freeze({
   WORKOUT_READ_ALL: "workout.read_all",
 });
 
-const AUTHORIZATION_POLICY_VERSION = 4;
+const AUTHORIZATION_POLICY_VERSION = 6;
 
 const managerPermissions = [
   PERMISSIONS.AUDIT_READ,
@@ -104,17 +104,15 @@ const managerPermissions = [
 const ROLE_PERMISSIONS = Object.freeze({
   admin: ["*"],
   manager: managerPermissions,
-  sm: managerPermissions,
-  pm: managerPermissions,
-  om: managerPermissions,
-  accountant: [
+  sm: [
+    PERMISSIONS.CHECKIN_USE,
     PERMISSIONS.COMMISSION_READ,
-    PERMISSIONS.COMMISSION_READ_ALL,
-    PERMISSIONS.COMMISSION_MANAGE,
+    PERMISSIONS.CUSTOMER_READ,
+    PERMISSIONS.CUSTOMER_CHECK_EXISTING,
     PERMISSIONS.CUSTOMER_EXPORT,
+    PERMISSIONS.CONTRACT_MANAGE,
     PERMISSIONS.CONTRACT_HISTORY_READ,
-    PERMISSIONS.INVENTORY_READ,
-    PERMISSIONS.INVENTORY_IMPORT,
+    PERMISSIONS.KPI_MANAGE,
     PERMISSIONS.KPI_READ_ALL,
     PERMISSIONS.LEAD_CREATE,
     PERMISSIONS.LEAD_READ,
@@ -122,31 +120,79 @@ const ROLE_PERMISSIONS = Object.freeze({
     PERMISSIONS.LEAD_UPDATE,
     PERMISSIONS.LEAD_CONVERT,
     PERMISSIONS.LEAD_DELETE,
-    PERMISSIONS.NOTIFICATION_BROADCAST,
-    PERMISSIONS.PAYMENT_CONFIRM,
-    PERMISSIONS.PAYMENT_CANCEL,
-    PERMISSIONS.POS_READ_ALL,
-    PERMISSIONS.REPORT_READ_ALL,
-    PERMISSIONS.SETTINGS_READ,
     PERMISSIONS.STAFF_SCHEDULE,
     PERMISSIONS.STAFF_READ,
+    PERMISSIONS.STAFF_UPDATE,
     PERMISSIONS.TEAM_TASK_READ,
     PERMISSIONS.TEAM_TASK_MANAGE,
     PERMISSIONS.TEAM_TASK_COMPLETE,
     PERMISSIONS.NOTIFICATION_READ,
-    PERMISSIONS.WORKOUT_READ_ALL,
   ],
-  staff: [
+  pm: [
     PERMISSIONS.CHECKIN_USE,
+    PERMISSIONS.COMMISSION_READ,
     PERMISSIONS.CUSTOMER_READ,
     PERMISSIONS.CUSTOMER_EXPORT,
-    PERMISSIONS.LEAD_CREATE,
-    PERMISSIONS.LEAD_READ,
-    PERMISSIONS.LEAD_UPDATE,
-    PERMISSIONS.LEAD_CONVERT,
     PERMISSIONS.CONTRACT_MANAGE,
+    PERMISSIONS.CONTRACT_HISTORY_READ,
+    PERMISSIONS.KPI_MANAGE,
+    PERMISSIONS.KPI_READ_ALL,
+    PERMISSIONS.STAFF_SCHEDULE,
     PERMISSIONS.STAFF_READ,
+    PERMISSIONS.STAFF_UPDATE,
+    PERMISSIONS.TEAM_TASK_READ,
+    PERMISSIONS.TEAM_TASK_MANAGE,
+    PERMISSIONS.TEAM_TASK_COMPLETE,
     PERMISSIONS.NOTIFICATION_READ,
+    PERMISSIONS.WORKOUT_DEDUCT,
+    PERMISSIONS.WORKOUT_READ_ALL,
+    PERMISSIONS.PT_DISPUTE,
+  ],
+  om: [
+    PERMISSIONS.BRANCH_TRANSFER_CREATE,
+    PERMISSIONS.BRANCH_TRANSFER_READ,
+    PERMISSIONS.CHECKIN_USE,
+    PERMISSIONS.CLOSURE_MANAGE,
+    PERMISSIONS.CUSTOMER_READ,
+    PERMISSIONS.CUSTOMER_CHECK_EXISTING,
+    PERMISSIONS.CUSTOMER_EXPORT,
+    PERMISSIONS.CONTRACT_MANAGE,
+    PERMISSIONS.CONTRACT_HISTORY_READ,
+    PERMISSIONS.CUSTOMER_FACE_ENROLL,
+    PERMISSIONS.INVENTORY_READ,
+    PERMISSIONS.INVENTORY_IMPORT,
+    PERMISSIONS.PAYMENT_CONFIRM,
+    PERMISSIONS.PAYMENT_CANCEL,
+    PERMISSIONS.POS_READ_ALL,
+    PERMISSIONS.PRODUCT_MANAGE,
+    PERMISSIONS.STAFF_SCHEDULE,
+    PERMISSIONS.STAFF_READ,
+    PERMISSIONS.STAFF_UPDATE,
+    PERMISSIONS.TEAM_TASK_READ,
+    PERMISSIONS.TEAM_TASK_MANAGE,
+    PERMISSIONS.TEAM_TASK_COMPLETE,
+    PERMISSIONS.NOTIFICATION_READ,
+    PERMISSIONS.WORKOUT_DEDUCT,
+  ],
+  accountant: [
+    PERMISSIONS.TEAM_TASK_READ,
+    PERMISSIONS.TEAM_TASK_COMPLETE,
+    PERMISSIONS.COMMISSION_READ,
+    PERMISSIONS.COMMISSION_READ_ALL,
+    PERMISSIONS.COMMISSION_MANAGE,
+    PERMISSIONS.CUSTOMER_EXPORT,
+    PERMISSIONS.CONTRACT_HISTORY_READ,
+    PERMISSIONS.INVENTORY_READ,
+    PERMISSIONS.INVENTORY_IMPORT,
+    PERMISSIONS.PAYMENT_CONFIRM,
+    PERMISSIONS.PAYMENT_CANCEL,
+    PERMISSIONS.POS_READ_ALL,
+    PERMISSIONS.REPORT_READ_ALL,
+    PERMISSIONS.KPI_READ_ALL,
+    PERMISSIONS.STAFF_READ,
+    PERMISSIONS.WORKOUT_READ_ALL,
+    PERMISSIONS.NOTIFICATION_READ,
+    PERMISSIONS.SETTINGS_READ,
   ],
   sale: [
     PERMISSIONS.CHECKIN_USE,
@@ -204,37 +250,24 @@ const hasPermission = (role, permission) => {
   return permissions.includes("*") || permissions.includes(permission);
 };
 
-const resolvePermissionsForRole = async (role, Setting) => {
+const resolveRolePermissionsFromSetting = (role, setting) => {
   const defaults = ROLE_PERMISSIONS[role] || [];
-  if (defaults.includes("*") || !Setting) return defaults;
-
-  const setting = await Setting.findOne()
-    .select("rolePermissions rolePermissionsVersion")
-    .lean();
-  const configured = setting?.rolePermissions?.[role] ??
-    (["sm", "pm", "om"].includes(role) ? setting?.rolePermissions?.manager : undefined);
-
-  if (Array.isArray(configured) && setting.rolePermissionsVersion >= AUTHORIZATION_POLICY_VERSION) {
-    return configured;
-  }
-
-  // Existing installations store legacy UI permissions such as
-  // `view_dashboard`. Only opt into backend enforcement after a role has been
-  // saved with the new namespaced permission format.
-  if (
-    Array.isArray(configured) &&
-    configured.some((permission) => typeof permission === "string" && permission.includes("."))
-  ) {
-    if ((setting.rolePermissionsVersion || 1) >= AUTHORIZATION_POLICY_VERSION) {
-      return configured;
-    }
-    // Ma trận namespaced đã lưu trước khi policy hiện tại ra đời
-    // không biết các permission mới. Giữ override cũ và bổ sung
-    // default hiện hành cho đến khi admin lưu lại ma trận version hiện tại.
-    return [...new Set([...defaults, ...configured])];
-  }
-
-  return defaults;
+  if (!Object.hasOwn(ROLE_PERMISSIONS, role) || defaults.includes('*')) return defaults;
+  const configured = setting?.rolePermissions?.[role];
+  const version = setting?.rolePermissionsVersion || 1;
+  // Department leads must never inherit the old all-branch manager policy.
+  if (version < 5 && ['sm', 'pm', 'om', 'accountant'].includes(role)) return defaults;
+  if (!Array.isArray(configured)) return defaults;
+  const declared = new Set(Object.values(PERMISSIONS));
+  const valid = [...new Set(configured.filter(value => declared.has(value)))];
+  if (version === 5 && role === 'accountant' && valid.length) return [...new Set([...valid, PERMISSIONS.TEAM_TASK_READ, PERMISSIONS.TEAM_TASK_COMPLETE])];
+  if (version >= 4) return valid;
+  return [...new Set([...defaults, ...valid])];
+};
+const resolvePermissionsForRole = async (role, Setting) => {
+  if (role === 'admin' || !Setting) return ROLE_PERMISSIONS[role] || [];
+  const setting = await Setting.findOne().select('rolePermissions rolePermissionsVersion').lean();
+  return resolveRolePermissionsFromSetting(role, setting);
 };
 
 const resolvePermissions = async (req) => {
@@ -327,6 +360,7 @@ module.exports = {
   ROLE_PERMISSIONS,
   hasPermission,
   resolvePermissionsForRole,
+  resolveRolePermissionsFromSetting,
   resolvePermissions,
   requirePermission,
   requireAnyPermission,

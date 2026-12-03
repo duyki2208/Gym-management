@@ -222,8 +222,9 @@ const Leads = () => {
         )}
       />
 
+      <section className="rounded-lg border border-border-light bg-surface-light dark:border-border-dark dark:bg-surface-dark">
       {/* Filters & Search */}
-      <div className="grid grid-cols-1 gap-3 rounded-lg border border-border-light bg-surface-light p-3 dark:border-border-dark dark:bg-surface-dark md:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 border-b border-border-light p-4 dark:border-border-dark md:grid-cols-4">
         <div className="relative md:col-span-2">
           <Search className="absolute left-3 top-3 text-subtle-light dark:text-subtle-dark" size={18} />
           <input
@@ -261,7 +262,7 @@ const Leads = () => {
       </div>
 
       {/* Leads Table */}
-      <div className="overflow-hidden rounded-lg border border-border-light bg-surface-light dark:border-border-dark dark:bg-surface-dark">
+      <div className="overflow-hidden">
         {loading ? (
           <div className="p-10 text-center text-gray-400">Đang tải dữ liệu...</div>
         ) : leads.length === 0 ? (
@@ -269,7 +270,7 @@ const Leads = () => {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
-              <thead>
+              <thead className="app-table-header">
                 <tr className="border-b border-border-light bg-background-light text-xs font-medium text-text-muted-light dark:border-border-dark dark:bg-background-dark dark:text-text-muted-dark">
                   <th className="px-5 py-3">Khách hàng</th>
                   <th className="px-5 py-3">Nguồn</th>
@@ -362,6 +363,7 @@ const Leads = () => {
           </div>
         )}
       </div>
+      </section>
 
       {/* Add Lead Modal */}
       {showAddModal && (

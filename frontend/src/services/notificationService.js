@@ -1,13 +1,8 @@
 import api from './api';
 
 export const notificationService = {
-  getAll: async () => {
-    try {
-      const response = await api.get('/notifications');
-      return response.data;
-    } catch (error) {
-      console.error('Lỗi lấy notifications:', error);
-      return { total: 0, notifications: [] };
-    }
-  },
+  hide: async (keys) => (await api.post('/notifications/hide', { keys })).data,
+  markRead: async (keys) => (await api.post('/notifications/read', { keys })).data,
+  getSaleSuggestions: async () => (await api.get('/notifications/sale-suggestions')).data,
+  getAll: async () => (await api.get('/notifications')).data,
 };

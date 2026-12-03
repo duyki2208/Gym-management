@@ -1,3 +1,4 @@
+import { authService } from '../services/authService';
 import React, { useState, useEffect, useCallback } from "react";
 import {
   Building2,
@@ -129,7 +130,7 @@ const SwitchToggle = ({ label, description, checked, onChange, disabled }) => {
   { id: "payment.confirm", label: "Xác nhận thanh toán POS", group: "Kho & POS" },
   { id: "payment.cancel", label: "Hủy đơn POS", group: "Kho & POS" },
     { id: "commission.read", label: "Xem hoa hồng", group: "Tài chính" },
-    { id: "commission.read_all", label: "Xem hoa hồng của nhân viên khác", group: "Tài chính" },
+    { id: "commission.read_all", label: "Xem hoa hồng nhóm / cơ sở theo vai trò", group: "Tài chính" },
   { id: "commission.manage", label: "Duyệt và thanh toán hoa hồng", group: "Tài chính" },
   { id: "commission.revoke", label: "Thu hồi hoa hồng", group: "Tài chính" },
   { id: "pt.dispute", label: "Gửi khiếu nại hoa hồng PT", group: "Tài chính" },
@@ -144,7 +145,7 @@ const SwitchToggle = ({ label, description, checked, onChange, disabled }) => {
   { id: "staff.update", label: "Cập nhật thông tin nhân viên", group: "Nhân sự" },
   { id: "staff.delete", label: "Xóa tài khoản nhân viên", group: "Nhân sự" },
     { id: "kpi.manage", label: "Cập nhật chỉ tiêu KPI", group: "Nhân sự" },
-    { id: "kpi.read_all", label: "Xem KPI của nhân viên khác", group: "Nhân sự" },
+    { id: "kpi.read_all", label: "Xem KPI tổng nhóm / cơ sở theo vai trò", group: "Nhân sự" },
     { id: "lead.create", label: "Tạo khách hàng tiềm năng", group: "Khách tiềm năng" },
     { id: "lead.read", label: "Xem khách hàng tiềm năng", group: "Khách tiềm năng" },
     { id: "lead.read_all", label: "Xem lead của mọi nhân viên", group: "Khách tiềm năng" },
@@ -163,45 +164,10 @@ const SwitchToggle = ({ label, description, checked, onChange, disabled }) => {
   { id: "branch_transfer.read", label: "Xem yêu cầu chuyển chi nhánh", group: "Hệ thống" },
 ];
 
-const DEFAULT_ROLE_PERMISSIONS = {
-  manager: [
-    "customer.read", "customer.check_existing", "customer.export",
-    "contract.manage", "contract.transfer", "contract.history.read",
-      "customer.face_enroll", "checkin.use", "workout.deduct", "workout.read_all", "package.manage",
-    "product.manage", "inventory.read", "inventory.import",
-      "payment.confirm", "payment.cancel", "commission.read", "commission.read_all",
-      "notification.broadcast", "staff.schedule", "staff.read", "staff.update",
-      "notification.read", "team_task.read", "team_task.complete", "team_task.manage",
-      "kpi.manage", "kpi.read_all", "lead.create", "lead.read",
-      "lead.read_all", "lead.update", "lead.convert", "lead.delete",
-      "pos.read_all", "report.read_all", "audit.read", "closure.manage",
-    "branch_transfer.create", "branch_transfer.read",
-  ],
-  accountant: [
-    "customer.export", "contract.history.read", "inventory.read",
-    "inventory.import", "payment.confirm", "payment.cancel",
-      "commission.read", "commission.read_all", "commission.manage", "notification.broadcast",
-      "notification.read", "team_task.read", "team_task.complete", "team_task.manage",
-      "staff.schedule", "staff.read", "workout.read_all", "kpi.read_all", "lead.create", "lead.read",
-      "lead.read_all", "lead.update", "lead.convert", "lead.delete",
-      "pos.read_all", "report.read_all", "settings.read",
-  ],
-  sale: [
-      "customer.read", "customer.check_existing", "customer.export",
-      "contract.manage", "checkin.use", "commission.read", "staff.schedule", "staff.read",
-      "lead.create", "lead.read", "lead.update", "lead.convert",
-      "notification.read", "team_task.read", "team_task.complete",
-  ],
-  pt: ["customer.read", "customer.export", "checkin.use", "commission.read", "pt.dispute", "staff.schedule", "staff.read", "notification.read", "team_task.read", "team_task.complete"],
-  reception: [
-    "customer.read", "customer.check_existing", "customer.export",
-    "contract.manage", "customer.face_enroll", "checkin.use",
-    "workout.deduct", "inventory.read", "inventory.import",
-      "payment.confirm", "payment.cancel", "staff.schedule", "staff.read",
-      "branch_transfer.create", "pos.read_all",
-      "notification.read", "team_task.read", "team_task.complete",
-  ],
-};
+const MATRIX_ROLES = [
+  ['manager', 'Quản lý cơ sở'], ['sm', 'Trưởng nhóm Sale'], ['pm', 'Trưởng nhóm PT'],
+  ['om', 'Quản lý vận hành'], ['accountant', 'Kế toán'], ['sale', 'Sale'], ['pt', 'PT'], ['reception', 'Lễ tân'],
+];
 
 const Settings = () => {
   const { user, hasPermission } = useAuth();
@@ -230,6 +196,7 @@ const Settings = () => {
   const [saleRenewRate, setSaleRenewRate] = useState(3);
   const [saleUpsellRate, setSaleUpsellRate] = useState(4);
 
+  const [ptMonthlyRevenueTarget, setPtMonthlyRevenueTarget] = useState(0);
   const [ptMonthlySessionTarget, setPtMonthlySessionTarget] = useState(80);
   const [saleMonthlyRevenueTarget, setSaleMonthlyRevenueTarget] = useState(100000000);
   const [saleMonthlyContractTarget, setSaleMonthlyContractTarget] = useState(20);
@@ -286,7 +253,8 @@ const Settings = () => {
   const [manualSending, setManualSending] = useState(false);
 
   // === 5. PHÂN QUYỀN TƯƠNG TÁC (RBAC MATRIX) ===
-  const [rolePermissions, setRolePermissions] = useState(DEFAULT_ROLE_PERMISSIONS);
+  const [defaultRolePermissions, setDefaultRolePermissions] = useState({});
+  const [rolePermissions, setRolePermissions] = useState({});
 
   // === 6. THANH TOÁN (VIETQR & SEPAY & POS) ===
   const [vietqrBank, setVietqrBank] = useState("MBBank");
@@ -317,6 +285,7 @@ const Settings = () => {
         setSaleNewContractRate(d.saleNewContractRate ?? 5);
         setSaleRenewRate(d.saleRenewRate ?? 3);
         setSaleUpsellRate(d.saleUpsellRate ?? 4);
+        setPtMonthlyRevenueTarget(d.ptMonthlyRevenueTarget ?? 0);
         setPtMonthlySessionTarget(d.ptMonthlySessionTarget ?? 80);
         setSaleMonthlyRevenueTarget(d.saleMonthlyRevenueTarget ?? 100000000);
         setSaleMonthlyContractTarget(d.saleMonthlyContractTarget ?? 20);
@@ -337,22 +306,8 @@ const Settings = () => {
           }));
         }
         // Tab 5
-        if (d.rolePermissions) {
-          const isLegacyPolicy = (d.rolePermissionsVersion || 1) < 4;
-          const migratedPermissions = Object.fromEntries(
-            Object.entries(DEFAULT_ROLE_PERMISSIONS).map(([role, defaults]) => {
-              const configured = d.rolePermissions?.[role];
-              const usesNamespacedPermissions =
-                Array.isArray(configured) && configured.some((item) => item.includes("."));
-              if (!usesNamespacedPermissions) return [role, defaults];
-              return [
-                role,
-                isLegacyPolicy ? [...new Set([...defaults, ...configured])] : configured,
-              ];
-            })
-          );
-          setRolePermissions(migratedPermissions);
-        }
+        if (d.defaultRolePermissions) setDefaultRolePermissions(d.defaultRolePermissions);
+        if (d.rolePermissions) setRolePermissions(d.rolePermissions);
         // Tab 6
         setVietqrBank(d.vietqrBank || "MBBank");
         setVietqrAccountNo(d.vietqrAccountNo || "");
@@ -407,6 +362,7 @@ const Settings = () => {
           saleRenewRate: Number(saleRenewRate),
           saleUpsellRate: Number(saleUpsellRate),
           ptMonthlySessionTarget: Number(ptMonthlySessionTarget),
+          ptMonthlyRevenueTarget: Number(ptMonthlyRevenueTarget),
           saleMonthlyRevenueTarget: Number(saleMonthlyRevenueTarget),
           saleMonthlyContractTarget: Number(saleMonthlyContractTarget),
           saleMonthlyRenewTarget: Number(saleMonthlyRenewTarget),
@@ -440,6 +396,10 @@ const Settings = () => {
       );
 
       if (res && res.success) {
+        if (canUpdatePermissions) {
+          const sessionUser = await authService.getSession();
+          if (sessionUser) window.dispatchEvent(new CustomEvent('auth-session-updated', { detail: sessionUser }));
+        }
         toast.success(`Đã lưu cài đặt cho cơ sở [${currentBranchCode}] thành công!`);
         window.dispatchEvent(
           new CustomEvent("branch-settings-updated", {
@@ -473,7 +433,7 @@ const Settings = () => {
   // Khôi phục quyền mặc định
   const handleResetPermissions = () => {
     if (!canUpdatePermissions) return;
-    setRolePermissions(DEFAULT_ROLE_PERMISSIONS);
+    setRolePermissions(defaultRolePermissions);
     toast.success("Đã khôi phục ma trận phân quyền mặc định. Nhớ bấm 'Lưu cấu hình' để ghi nhớ.");
   };
 
@@ -818,6 +778,7 @@ const Settings = () => {
                           suffix="Buổi/tháng"
                           min="0"
                         />
+                        <NumberField label="KPI Doanh thu bán gói PT" value={ptMonthlyRevenueTarget} onChange={setPtMonthlyRevenueTarget} suffix="VNĐ" min="0" />
                         <NumberField
                           label="KPI Doanh thu Sale"
                           value={saleMonthlyRevenueTarget}
@@ -1406,7 +1367,7 @@ const Settings = () => {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <h3 className="text-lg font-bold text-text-light dark:text-text-dark mb-1 flex items-center gap-2">
-                        <UserCheck size={20} className="text-primary" /> Ma trận Phân quyền Tài khoản & Vai trò
+                        <UserCheck size={20} className="text-primary" /> Ma trận phân quyền tài khoản và vai trò
                       </h3>
                       
                     </div>
@@ -1421,28 +1382,29 @@ const Settings = () => {
                     </button>
                   </div>
 
-                  <div className="border border-border-light dark:border-border-dark rounded-xl overflow-x-auto">
-                    <table className="w-full text-xs text-left">
-                      <thead className="bg-background-light/80 dark:bg-background-dark/80 text-text-muted-light dark:text-text-muted-dark border-b border-border-light dark:border-border-dark">
+                  <p className="text-sm text-text-muted-light dark:text-text-muted-dark">SM quản lý nhóm Sale; PM quản lý nhóm PT; OM quản lý vận hành. Manager quản lý toàn cơ sở. KPI và công việc vẫn giới hạn theo bộ phận, kể cả khi bật quyền xem tổng hợp.</p>
+                  <div className="permission-matrix max-h-[70vh] overflow-auto rounded-xl border border-border-light dark:border-border-dark" tabIndex={0} role="region" aria-label="Ma trận quyền: cột chức năng cố định, cuộn ngang để xem các vai trò">
+                    <table className="w-full table-fixed border-separate border-spacing-0 text-left text-xs">
+                      <colgroup>
+                        <col className="permission-matrix-label" />
+                        {Array.from({ length: MATRIX_ROLES.length + 1 }, (_, index) => <col key={index} className="w-32" />)}
+                      </colgroup>
+                      <thead className="app-table-header bg-background-light/80 dark:bg-background-dark/80 text-text-muted-light dark:text-text-muted-dark border-b border-border-light dark:border-border-dark">
                         <tr>
-                          <th className="p-3.5 font-bold">Chức năng / Quyền hạn</th>
-                          <th className="p-3.5 text-center font-bold text-red-500">Admin</th>
-                          <th className="p-3.5 text-center font-bold">Manager</th>
-                          <th className="p-3.5 text-center font-bold">Accountant</th>
-                          <th className="p-3.5 text-center font-bold">Sale</th>
-                          <th className="p-3.5 text-center font-bold">PT</th>
-                          <th className="p-3.5 text-center font-bold">Reception</th>
+                          <th scope="col" className="permission-matrix-label sticky left-0 top-0 z-30 border-r border-border-light p-3.5 font-medium dark:border-border-dark">Chức năng / Quyền hạn</th>
+                          <th scope="col" className="sticky top-0 z-20 p-3.5 text-center font-medium">Admin</th>
+                          {MATRIX_ROLES.map(([role, label]) => <th key={role} scope="col" className="sticky top-0 z-20 p-3.5 text-center font-medium">{label}</th>)}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border-light dark:divide-border-dark font-medium">
                         {SYSTEM_PERMISSIONS.map((perm) => (
                           <tr key={perm.id} className="hover:bg-background-light/40 dark:hover:bg-background-dark/40">
-                            <td className="p-3 text-text-light dark:text-text-dark font-semibold">
+                            <th scope="row" className="permission-matrix-label sticky left-0 z-10 border-r border-border-light bg-surface-light p-3 text-text-light dark:border-border-dark dark:bg-surface-dark font-medium">
                               <div>{perm.label}</div>
                               <span className="text-[10px] text-text-muted-light dark:text-text-muted-dark font-mono font-normal">
                                 {perm.id}
                               </span>
-                            </td>
+                            </th>
 
                             {/* Admin: Luôn luôn có quyền */}
                             <td className="p-3 text-center">
@@ -1452,12 +1414,13 @@ const Settings = () => {
                             </td>
 
                             {/* Các Role có thể tương tác chọn quyền */}
-                            {["manager", "accountant", "sale", "pt", "reception"].map((role) => {
+                            {MATRIX_ROLES.map(([role, roleLabel]) => {
                               const isChecked = (rolePermissions[role] || []).includes(perm.id);
                               return (
                                 <td key={role} className="p-3 text-center">
                                   <input
                                     type="checkbox"
+                                  aria-label={`${roleLabel}: ${perm.label}`}
                                     checked={isChecked}
                                     onChange={() => handleTogglePermission(role, perm.id)}
                                     disabled={!canUpdatePermissions}

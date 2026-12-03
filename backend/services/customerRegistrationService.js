@@ -202,6 +202,7 @@ const registerCustomer = async ({ models, data, actorId, idempotencyKey }) => {
       customerPackage = await createOne(models.CustomerPackage, {
         customer: customer._id,
         package: packageTemplate?._id,
+        packageKind: packageTemplate?.type || (data.trainer || data.remainingSessions > 0 ? "session" : "monthly"),
         packageName: data.packageType,
         category: packageTemplate?.category || "maintenance",
         startDate: data.startDate ? new Date(data.startDate) : new Date(),

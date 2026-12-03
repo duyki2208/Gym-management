@@ -1,4 +1,5 @@
 const { runWithRequiredTransaction } = require("../utils/dbTransaction");
+const { packageKind, packageState } = require("./checkInAccessService");
 const syncCustomerFields = require("../utils/syncCustomer");
 const fail = (message, statusCode = 400, code = "WORKOUT_OPERATION_FAILED") => Object.assign(new Error(message), { statusCode, code });
 
@@ -9,7 +10,8 @@ const deductSession = async ({ models, id, data, actorId, operationKey }) =>
       if (existing) {
         if (String(existing.confirmedBy) !== String(actorId)) throw fail("Mã thao tác đã được sử dụng.", 409);
         const customer = await models.Customer.findById(existing.customer).session(session);
-        return { workout: existing, customer, duplicate: true };
+        const chargedPackage = existing.customerPackage && await models.CustomerPackage.findById(existing.customerPackage).session(session);
+        return { workout: existing, customer, remainingSessions: chargedPackage?.remainingSessions ?? customer.remainingSessions, duplicate: true };
       }
     }
     let ptName = data.ptName;
@@ -26,16 +28,31 @@ const deductSession = async ({ models, id, data, actorId, operationKey }) =>
       if (pkg) customer = await models.Customer.findById(pkg.customer).session(session);
     }
     if (!customer) throw fail("Không tìm thấy khách hàng", 404);
-    // Select the canonical contract without saving a stale Customer projection.
-    if (!pkg) pkg = await syncCustomerFields.findCanonicalPackage(models.CustomerPackage, customer._id, session);
+    // Room entry uses member; session confirmation must resolve the PT contract independently.
+    if (!pkg) {
+      const contracts = await models.CustomerPackage.find({ customer: customer._id, isDeleted: { $ne: true } })
+        .populate('package', 'type').sort({ endDate: -1, createdAt: -1 }).session(session);
+      const ptContracts = contracts.filter(contract => packageKind(contract) === 'session');
+      pkg = ptContracts.find(contract => packageState(contract) === 'active') || ptContracts[0];
+      // Legacy exhausted contracts may lack both template and trainer metadata.
+      if (!pkg && contracts.length && data.payPerSession !== true) throw fail('Khách hàng đã hết số buổi tập trong hệ thống');
+    }
     const payPerSession = data.payPerSession === true;
+    let remainingSessions = customer.remainingSessions;
     if (!payPerSession) {
+      if (pkg) {
+        if (!pkg.populated('package')) await pkg.populate('package', 'type');
+        const state = packageState(pkg);
+        if (state !== 'active' && state !== 'exhausted') throw fail('Gói PT không có hiệu lực hoặc đang bảo lưu');
+        if (packageKind(pkg) !== 'session' && pkg.remainingSessions > 0) throw fail('Chỉ được trừ buổi trên gói PT');
+      }
       const source = pkg ? models.CustomerPackage : models.Customer;
       const updated = await source.findOneAndUpdate(
         { _id: pkg?._id || customer._id, remainingSessions: { $gt: 0 } },
         { $inc: { remainingSessions: -1 } }, { session, returnDocument: "after" }
       );
       if (!updated) throw fail("Khách hàng đã hết số buổi tập trong hệ thống");
+      remainingSessions = updated.remainingSessions;
     }
     const [workout] = await models.WorkoutSession.create([{
       customer: customer._id, pt: data.ptId || null, ptName, confirmedBy: actorId, note: data.note || "",
@@ -64,7 +81,7 @@ const deductSession = async ({ models, id, data, actorId, operationKey }) =>
     }
     customer = await models.Customer.findById(customer._id).session(session);
     await workout.populate([{ path: "pt", select: "fullName username role" }, { path: "confirmedBy", select: "fullName username role" }]);
-    return { workout, customer, duplicate: false };
+    return { workout, customer, remainingSessions, duplicate: false };
   });
 
 const deleteSession = async ({ models, id, actorId }) => runWithRequiredTransaction(models.connection, async session => {

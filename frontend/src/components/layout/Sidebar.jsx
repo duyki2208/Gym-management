@@ -26,12 +26,13 @@ import {
   UserSearch,
   AlertTriangle,
   CalendarOff,
+  Bell,
 } from 'lucide-react';
 
 /* ═══════════════════════════════════════════════════════════
    1. HẰNG SỐ ROLE
 ═══════════════════════════════════════════════════════════ */
-const ALL_ROLES = ['admin', 'accountant', 'manager', 'sm', 'pm', 'om', 'staff', 'pt', 'sale', 'reception'];
+const ALL_ROLES = ['admin', 'accountant', 'manager', 'sm', 'pm', 'om', 'pt', 'sale', 'reception'];
 
 /* ═══════════════════════════════════════════════════════════
    2. CẤU TRÚC SIDEBAR (5 BÁO CÁO TINH GỌN, KHÔNG BADGE)
@@ -41,6 +42,7 @@ const menuStructure = [
     section: 'Chính',
     items: [
       { type: 'link', path: '/', icon: LayoutDashboard, label: 'Tổng quan', roles: ALL_ROLES },
+      { type: 'link', path: '/notifications', icon: Bell, label: 'Thông báo', permission: 'notification.read' },
       {
         type: 'group',
         key: 'crm',
@@ -92,6 +94,7 @@ const menuStructure = [
         label: 'Báo cáo ',
         children: [
           { path: '/reports/revenue', icon: TrendingUp, label: 'Doanh thu cơ sở', permission: 'report.read_all' },
+          { path: '/reports/end-of-shift', icon: BarChart3, label: 'Báo cáo cuối ca', roles: ALL_ROLES },
           { path: '/reports/pt-sessions', icon: Dumbbell, label: 'Buổi tập PT', roles: ALL_ROLES },
           { path: '/reports/sales-funnel', icon: Target, label: 'Hợp đồng', permission: 'report.read_all' },
           { path: '/reports/customer-analytics', icon: UserSearch, label: 'Phân tích khách hàng', permission: 'report.read_all' },
@@ -368,7 +371,7 @@ const Sidebar = () => {
   const { user, hasPermission } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const role = user?.role || 'staff';
+  const role = user?.role || '';
   const activePath = location.pathname;
 
   const [openGroups, setOpenGroups] = useState({});

@@ -5,7 +5,6 @@
  */
 
 import React, { useRef, useState, useEffect, useCallback } from 'react';
-import toast from 'react-hot-toast';
 import { ScanFace, VideoOff } from 'lucide-react';
 import api from '../../services/api';
 
@@ -18,6 +17,10 @@ const AutoCheckIn = ({ onCheckIn, isCheckingIn }) => {
   const intervalRef = useRef(null);
   const lastCheckInRef = useRef({ time: 0, id: null }); // Chống spam check-in
   const requestPendingRef = useRef(false);
+  const pausedRef = useRef(isCheckingIn);
+  useEffect(() => { pausedRef.current = isCheckingIn; }, [isCheckingIn]);
+  const callbackRef = useRef(onCheckIn);
+  useEffect(() => { callbackRef.current = onCheckIn; }, [onCheckIn]);
 
   const [cameraError, setCameraError] = useState('');
   const [statusText, setStatusText] = useState('Đang khởi động camera...');
@@ -59,7 +62,7 @@ const AutoCheckIn = ({ onCheckIn, isCheckingIn }) => {
   // Chụp frame và gửi lên server
   // ──────────────────────────────────────────────
   const captureAndRecognize = useCallback(async () => {
-    if (!videoRef.current || videoRef.current.paused || isCheckingIn || requestPendingRef.current) return;
+    if (!videoRef.current || videoRef.current.paused || pausedRef.current || requestPendingRef.current) return;
     if (videoRef.current.videoWidth === 0) return;
 
     // Vẽ frame hiện tại lên canvas ẩn
@@ -82,11 +85,6 @@ const AutoCheckIn = ({ onCheckIn, isCheckingIn }) => {
 
         const data = res.data;
         if (data.duplicate) return;
-        if (data.rejected) {
-          setStatusText(data.message || "Không thể check-in");
-          setStatusColor('red');
-          return;
-        }
 
         if (!data.matched) {
           // Không nhận diện được — reset trạng thái hiện tại
@@ -108,18 +106,8 @@ const AutoCheckIn = ({ onCheckIn, isCheckingIn }) => {
 
         lastCheckInRef.current = { id: data.member._id, time: now };
 
-        if (data.warning === "expired") {
-          setStatusText(`⚠️ Hết hạn: ${data.member.name}`);
-          setStatusColor('red');
-          toast.error(`Hội viên ${data.member.name} đã hết hạn gói tập!`);
-        } else if (data.warning === "frozen") {
-          setStatusText(`❄️ Bảo lưu: ${data.member.name}`);
-          setStatusColor('yellow');
-          toast.error(`Hội viên ${data.member.name} đang bảo lưu gói tập!`);
-        } else {
-          setStatusText(`✅ Nhận diện: ${data.member.name}`);
-          setStatusColor('green');
-        }
+        setStatusText(data.rejected ? data.message : `Nhận diện: ${data.member.name}`);
+        setStatusColor(data.rejected ? 'red' : 'green');
 
         setLastMatched({
           name: data.member.name,
@@ -128,7 +116,7 @@ const AutoCheckIn = ({ onCheckIn, isCheckingIn }) => {
         });
 
         // Gọi callback để trang CheckIn xử lý popup + âm thanh, truyền cờ true báo hiệu đã được check-in
-        if (onCheckIn) onCheckIn(data.member, true);
+        if (callbackRef.current) callbackRef.current(data.member, true);
 
       } catch (err) {
         if (err.response?.status === 503) {
@@ -140,7 +128,7 @@ const AutoCheckIn = ({ onCheckIn, isCheckingIn }) => {
         requestPendingRef.current = false;
       }
     }, 'image/jpeg', 0.85);
-  }, [isCheckingIn, onCheckIn]);
+  }, []);
 
   // Bắt đầu vòng lặp khi video phát
   const handleVideoPlay = () => {

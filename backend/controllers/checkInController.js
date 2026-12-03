@@ -3,7 +3,8 @@
  * Quản lý Check-In và Nhận diện khuôn mặt theo Chi nhánh Độc lập (Multi-Branch)
  */
 const faceClient = require("../utils/faceServiceClient");
-const { sendZaloNotification } = require("../utils/zaloService");
+const { evaluateAccess, loadPackages, presentMember } = require("../services/checkInAccessService");
+const { resolvePermissions, PERMISSIONS } = require("../middleware/permissions");
 const queueService = require("../utils/queueService");
 const { literalSearch, pagination, QUERY_TIMEOUT_MS, queryError } = require("../utils/queryLimits");
 
@@ -80,18 +81,22 @@ const getCheckInList = async (req, res) => {
     }
 
     const customers = await Customer.find(query)
-      .select("_id name code phone packageType startDate endDate avatar activePackage")
+      .select("_id name code phone packageType startDate endDate avatar avatarUrl activePackage")
       .populate("activePackage", "status")
       .sort({ name: 1, _id: 1 })
       .skip(skip).limit(limit).maxTimeMS(QUERY_TIMEOUT_MS)
       .lean();
 
+    const packages = await loadPackages(req.models, customers.map(customer => customer._id));
+    const now = new Date();
+    const members = customers.map(customer => presentMember(customer,
+      evaluateAccess(packages.filter(pkg => String(pkg.customer) === String(customer._id)), now), now));
     const total = await Customer.countDocuments(query).maxTimeMS(QUERY_TIMEOUT_MS);
 
     res.json({
       success: true,
       data: {
-        customers,
+        customers: members,
         total,
         totalPages: Math.ceil(total / limit),
         currentPage: parseInt(page),
@@ -108,12 +113,31 @@ const getAll = async (req, res) => {
   try {
     const CheckIn = req.models.CheckIn;
     const { page, limit, skip } = pagination(req.query);
-    const checkins = await CheckIn.find()
+    const query = {};
+    if (req.query.customerId !== undefined) {
+      if (typeof req.query.customerId !== 'string' || !/^[a-f0-9]{24}$/i.test(req.query.customerId)) {
+        return res.status(400).json({ success: false, message: 'Mã hội viên không hợp lệ.' });
+      }
+      query.customerId = req.query.customerId;
+    }
+    for (const [name, operator] of [['start', '$gte'], ['end', '$lte']]) {
+      if (req.query[name] !== undefined) {
+        const value = req.query[name];
+        if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(value) || !Number.isFinite(Date.parse(value))) {
+          return res.status(400).json({ success: false, message: 'Khoảng ngày check-in không hợp lệ.' });
+        }
+        query.time = { ...query.time, [operator]: new Date(value) };
+      }
+    }
+    if (query.time?.$gte && query.time?.$lte && query.time.$gte > query.time.$lte) {
+      return res.status(400).json({ success: false, message: 'Ngày bắt đầu phải trước ngày kết thúc.' });
+    }
+    const checkins = await CheckIn.find(query)
       .sort({ time: -1, _id: -1 })
       .skip(skip).limit(limit).maxTimeMS(QUERY_TIMEOUT_MS)
       .lean();
 
-    const total = await CheckIn.countDocuments().maxTimeMS(QUERY_TIMEOUT_MS);
+    const total = await CheckIn.countDocuments(query).maxTimeMS(QUERY_TIMEOUT_MS);
 
     res.json({
       success: true,
@@ -137,7 +161,7 @@ const create = async (req, res) => {
     const CustomerPackage = req.models.CustomerPackage;
     const CheckIn = req.models.CheckIn;
 
-    const { customerId, time } = req.body;
+    const { customerId } = req.body;
     if (!customerId) {
       return res.status(400).json({ success: false, message: "Thiếu customerId" });
     }
@@ -154,30 +178,34 @@ const create = async (req, res) => {
       return res.status(404).json({ success: false, message: "Không tìm thấy khách hàng" });
     }
 
-    // Kiểm tra hợp đồng đã chuyển nhượng chưa
-    const activePkg = await CustomerPackage.findOne({
-      customer: customer._id,
-      status: "active",
-      isDeleted: { $ne: true },
-    });
-    const latestPkg = await CustomerPackage.findOne({
-      customer: customer._id,
-      isDeleted: { $ne: true },
-    }).sort({ createdAt: -1 });
-
-    if ((!activePkg && latestPkg?.status === "transferred") || activePkg?.status === "transferred") {
-      return res.status(400).json({
-        success: false,
-        message: `Hợp đồng của hội viên "${customer.name}" đã được chuyển nhượng. Không thể thực hiện check-in.`,
-      });
+    const now = new Date();
+    const access = evaluateAccess(await loadPackages(req.models, [customer._id]), now);
+    if (access.reason === 'pt_confirmation_required' && req.body.ptId) {
+      const permissions = await resolvePermissions(req);
+      if (!permissions.includes('*') && !permissions.includes(PERMISSIONS.WORKOUT_DEDUCT)) {
+        return res.status(403).json({ success: false, message: 'Bạn không có quyền xác nhận khách vào tập với PT.' });
+      }
+      const trainer = await req.models.User.findOne({ _id: req.body.ptId, role: { $in: ['pt', 'pm'] }, isActive: true })
+        .select('fullName username role').lean();
+      if (!trainer) return res.status(400).json({ success: false, message: 'PT không hợp lệ hoặc đã ngừng hoạt động.' });
+      access.allowed = true;
+      access.doorAction = 'open';
+      access.reason = 'pt_confirmed';
+      access.message = `Đã xác nhận vào tập 1:1 với ${trainer.fullName || trainer.username}. Check-in không trừ buổi PT.`;
+      access.pt.trainer = trainer;
     }
-
+    const member = presentMember(customer, access, now);
+    if (!access.allowed) return res.json({ success: true, rejected: true, doorAction: 'deny', member, message: access.message });
     const checkin = new CheckIn({
       customerId: customer._id,
       customerName: customer.name,
       customerCode: customer.code,
-      packageType: customer.packageType,
-      time: time || new Date(),
+      packageType: member.packageType,
+      customerPackage: access.selected?._id,
+      entryType: access.ptOnly ? 'pt' : 'member',
+      pt: access.ptOnly ? req.body.ptId : undefined,
+      confirmedBy: req.user._id,
+      time: now,
     });
     await checkin.save();
 
@@ -191,7 +219,7 @@ const create = async (req, res) => {
       });
     }
 
-    res.status(201).json({ success: true, data: checkin, message: "Check-in thành công" });
+    res.status(201).json({ success: true, data: checkin, member, doorAction: "open", message: access.message });
   } catch (error) {
     console.error("Lỗi tạo check-in:", error);
     res.status(500).json({ success: false, message: "Lỗi tạo check-in" });
@@ -239,57 +267,35 @@ const recognizeFace = async (req, res) => {
       });
     }
 
-    const matchedCandidate = candidates.find((c) => c.member_id === result.member_id);
-    // Embedding caches may belong to another instance and outlive a branch transfer.
-    // Re-read entitlement before admitting the member; cached vectors only identify them.
+    // Cached embeddings identify the person only. Contracts are read fresh for every admission.
     const currentCustomer = await req.models.Customer.findById(result.member_id)
-      .select("name code packageType endDate activePackage").populate("activePackage", "status").lean();
-    if (!currentCustomer) return res.json({ success: true, matched: false, reason: "customer_unavailable" });
-    let currentStatus = currentCustomer.activePackage?.status;
-    if (!currentStatus) {
-      const latest = await req.models.CustomerPackage.findOne({ customer: currentCustomer._id, isDeleted: { $ne: true } })
-        .sort({ createdAt: -1 }).select("status").lean();
-      currentStatus = latest?.status || "active";
-    }
-    const meta = { ...matchedCandidate?._meta, name: currentCustomer.name, code: currentCustomer.code,
-      packageType: currentCustomer.packageType, endDate: currentCustomer.endDate, status: currentStatus };
-
-    if (meta.status === "transferred") {
-      return res.json({
-        success: true,
-        matched: true,
-        rejected: true,
-        warning: "transferred",
-        message: `Hợp đồng của hội viên "${meta.name}" đã được chuyển nhượng. Từ chối check-in!`,
-        member: {
-          _id: result.member_id,
-          name: meta.name,
-          code: meta.code,
-          packageType: meta.packageType,
-          endDate: meta.endDate,
-          status: "transferred",
-        },
-      });
-    }
-
+      .select('name code phone avatar avatarUrl activePackage').lean();
+    if (!currentCustomer) return res.json({ success: true, matched: false, reason: 'customer_unavailable' });
+    const now = new Date();
+    const access = evaluateAccess(await loadPackages(req.models, [currentCustomer._id]), now);
+    const member = presentMember(currentCustomer, access, now);
+    if (!access.allowed) return res.json({ success: true, matched: true, rejected: true,
+      doorAction: 'deny', warning: access.reason, confidence: result.confidence, member, message: access.message });
     const CheckIn = req.models.CheckIn;
     const Customer = req.models.Customer;
 
-    const now = new Date();
     const claimedCustomer = await Customer.findOneAndUpdate({
       _id: result.member_id,
-      activePackage: currentCustomer.activePackage?._id || null,
+      activePackage: currentCustomer.activePackage || null,
       $or: [{ lastAutoCheckInAt: { $exists: false } }, { lastAutoCheckInAt: { $lte: new Date(now.getTime() - 10000) } }],
     }, { $set: { lastAutoCheckInAt: now } }, { returnDocument: "after" });
     if (!claimedCustomer) {
       return res.json({ success: true, matched: true, duplicate: true, confidence: result.confidence,
-        member: { _id: result.member_id, ...meta } });
+        member });
     }
     const checkin = new CheckIn({
       customerId: result.member_id,
-      customerName: meta.name || "",
-      customerCode: meta.code || "",
-      packageType: meta.packageType || "",
+      customerName: member.name || "",
+      customerCode: member.code || "",
+      packageType: member.packageType || "",
+      customerPackage: access.selected?._id,
+      entryType: "member",
+      confirmedBy: req.user._id,
       time: now,
     });
     try {
@@ -310,26 +316,13 @@ const recognizeFace = async (req, res) => {
       });
     }
 
-    const today = new Date();
-    let warning = null;
-    if (meta.endDate && new Date(meta.endDate) < today) {
-      warning = "expired";
-    } else if (meta.status === "frozen") {
-      warning = "frozen";
-    }
-
     res.json({
       success: true,
       matched: true,
       confidence: result.confidence,
-      warning,
-      member: {
-        _id: result.member_id,
-        name: meta.name,
-        code: meta.code,
-        packageType: meta.packageType,
-        endDate: meta.endDate,
-      },
+      warning: null,
+      doorAction: 'open',
+      member,
       checkinId: checkin._id,
     });
   } catch (error) {

@@ -95,7 +95,7 @@ const ProductModal = ({ product, onSave, onClose }) => {
             </select>
           </FormField>
 
-          <FormField id="prod_stockQuantity" label="Tồn kho ban đầu">
+          <FormField id="prod_stockQuantity" label="Tồn kho ban đầu" helpText="Nếu cơ sở đã khai mở sổ kho, tạo sản phẩm tồn 0 rồi lập phiếu nhập; điều chỉnh tồn tại mục Sổ kho.">
             <input
               id="prod_stockQuantity"
               name="stockQuantity"

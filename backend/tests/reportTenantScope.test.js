@@ -31,15 +31,14 @@ describe("Dashboard and report tenant scope", () => {
     expect(resolveDashboardView({ role: "reception", canReadAllReports: false })).toBe("operations");
   });
 
-  test("dashboard task query follows the role's operational team scope", () => {
-    expect(buildDashboardTaskQuery({ date: "2026-09-27", role: "sale" })).toEqual({
-      date: "2026-09-27",
-      isCompleted: false,
-      team: { $in: ["sale"] },
-    });
-    expect(buildDashboardTaskQuery({ date: "2026-09-27", role: "admin" }).team.$in)
-      .toEqual(["sale", "pt", "reception"]);
-    expect(buildDashboardTaskQuery({ date: "2026-09-27", role: "staff" })).toBeNull();
+  test("dashboard task query follows ownership and recipient privacy rather than broad department access", () => {
+    const user = { _id: 'sale-user', role: 'sale' };
+    const query = buildDashboardTaskQuery({ date: '2026-09-27', user });
+    expect(query).toMatchObject({ date: { $lte: '2026-09-27' }, isCompleted: false, deletedAt: null });
+    expect(query.$or).toContainEqual({ createdBy: 'sale-user' });
+    expect(query.$or).toContainEqual({ assigneeType: { $ne: 'self' }, assignedTo: null, team: 'sale' });
+    const admin = buildDashboardTaskQuery({ date: '2026-09-27', user: { _id: 'admin-user', role: 'admin' } });
+    expect(admin.$or.some(item => item.team)).toBe(false);
   });
 
   test("weekly dashboard revenue always returns one Vietnamese label for each Monday-to-Sunday date", () => {

@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from "react";
+import TeamTasksModal from "../components/dashboard/TeamTasksModal";
+import React, { useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Users,
@@ -21,15 +22,15 @@ import {
   Trophy,
 } from "lucide-react";
 import { customerService } from "../services/customerService";
-import { teamTaskService } from "../services/teamTaskService";
 import { useQuery } from '@tanstack/react-query';
-import toast from "react-hot-toast";
-import { useConfirm } from "../context/ConfirmContext";
 import BaseStatCard from "../components/common/StatCard";
 import { getIconColor, getIconTone } from "../utils/iconTone";
+import { useAuth } from '../context/AuthContext';
+import { vietnamDateKey } from '../utils/dashboardInteractions';
+import { LongAbsentDetailModal, PackageRevenueDetailModal, ActivitiesDetailModal } from '../components/dashboard/DashboardDetailModals';
 import RoleDashboardView from "../components/dashboard/RoleDashboardView";
 
-const DASHBOARD_CARD_CLASS = "dashboard-card-dark !bg-background-light dark:!bg-surface-dark";
+const DASHBOARD_CARD_CLASS = "dashboard-card-dark !bg-surface-light dark:!bg-surface-dark";
 
 const StatCard = ({ className = "", ...props }) => (
   <BaseStatCard {...props} className={`${DASHBOARD_CARD_CLASS} ${className}`} />
@@ -37,11 +38,15 @@ const StatCard = ({ className = "", ...props }) => (
 
 const Dashboard = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   // State quản lý Modals
   const [showRevenueModal, setShowRevenueModal] = useState(false);
   const [showNewCustomersModal, setShowNewCustomersModal] = useState(false);
   const [showTasksModal, setShowTasksModal] = useState(false);
+  const [showLongAbsent, setShowLongAbsent] = useState(false);
+  const [showPackageRevenue, setShowPackageRevenue] = useState(false);
+  const [activityDetail, setActivityDetail] = useState(null);
 
   useEffect(() => {
     if (searchParams.get("openTasks") === "true") {
@@ -55,7 +60,7 @@ const Dashboard = () => {
 
   // Sử dụng React Query để tự động tải và polling dữ liệu
   const { data: dashboardData, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['dashboardStats'],
+    queryKey: ['dashboardStats', user?._id || user?.id, user?.activeBranch, user?.role, user?.permissions],
     queryFn: async () => {
       const response = await customerService.getDashboardStats();
       if (!response || !response.success) {
@@ -84,6 +89,9 @@ const Dashboard = () => {
   }
 
   const stats = {
+    contractAttention: dashboardData?.contractAttention || [],
+    stockAttention: dashboardData?.stockAttention || [],
+    overdueTasksCount: dashboardData?.overdueTasksCount || 0,
     revenue: dashboardData?.revenue || 0,
     todayRevenue: dashboardData?.todayRevenue || 0,
     targetRevenue: dashboardData?.targetRevenue || 100000000,
@@ -115,12 +123,14 @@ const Dashboard = () => {
     const hasValidDate = parsedTime && !Number.isNaN(parsedTime.getTime());
     const displayTime = hasValidDate
       ? (act.type === "sale"
-          ? parsedTime.toLocaleDateString("vi-VN")
-          : parsedTime.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }))
+          ? parsedTime.toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })
+          : parsedTime.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Ho_Chi_Minh" }))
       : act.time || "--:--";
 
     return {
+      ...act,
       id: act.id || act._id,
+      occurredAt: act.time,
       customerName: act.customerName,
       time: displayTime,
       type: act.type || "in",
@@ -141,7 +151,7 @@ const Dashboard = () => {
     } else if (cardType === "newCustomers") {
       setShowNewCustomersModal(true);
     } else if (cardType === "checkIn") {
-      navigate('/history?filter=this_week');
+      navigate('/history?filter=today');
     } else if (cardType === "tasks") {
       setShowTasksModal(true);
     }
@@ -162,8 +172,14 @@ const Dashboard = () => {
           onOpenCheckIns={() => handleCardClick("checkIn")}
           onOpenWorkouts={() => navigate("/reports/pt-sessions")}
           onTasksChanged={refetch}
+          onOpenLongAbsent={() => setShowLongAbsent(true)}
+          onOpenPackageRevenue={() => setShowPackageRevenue(true)}
+          onOpenActivities={activity => setActivityDetail({ selected: activity || null })}
         />
 
+        {showLongAbsent && <LongAbsentDetailModal onClose={() => setShowLongAbsent(false)} />}
+        {showPackageRevenue && <PackageRevenueDetailModal data={stats.revenueByPackage} onClose={() => setShowPackageRevenue(false)} />}
+        {activityDetail && <ActivitiesDetailModal activities={activities} selected={activityDetail.selected} onClose={() => setActivityDetail(null)} />}
         {showRevenueModal && (
           <RevenueDetailModal stats={stats} onClose={() => setShowRevenueModal(false)} />
         )}
@@ -245,7 +261,7 @@ const Dashboard = () => {
 
         {/* Tầng 2: Buổi dạy gần đây & KPI Details */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="dashboard-card-dark lg:col-span-2 p-6 rounded-xl border border-border-light dark:border-border-dark bg-background-light dark:bg-surface-dark shadow-sm">
+          <div className="dashboard-card-dark lg:col-span-2 p-6 rounded-xl border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark shadow-sm">
             <h3 className="text-lg font-semibold text-text-light dark:text-text-dark mb-4">
               Lịch sử các buổi dạy gần đây
             </h3>
@@ -272,7 +288,7 @@ const Dashboard = () => {
             </div>
           </div>
 
-          <div className="dashboard-card-dark p-6 rounded-xl border border-border-light dark:border-border-dark bg-background-light dark:bg-surface-dark shadow-sm flex flex-col gap-6">
+          <div className="dashboard-card-dark p-6 rounded-xl border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark shadow-sm flex flex-col gap-6">
             <h3 className="text-lg font-semibold text-text-light dark:text-text-dark">
               Tiến trình & Cảnh báo chỉ tiêu
             </h3>
@@ -379,7 +395,7 @@ const Dashboard = () => {
 
         {/* Tầng 2: Hợp đồng gần đây & KPI Details */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="dashboard-card-dark lg:col-span-2 p-6 rounded-xl border border-border-light dark:border-border-dark bg-background-light dark:bg-surface-dark shadow-sm">
+          <div className="dashboard-card-dark lg:col-span-2 p-6 rounded-xl border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark shadow-sm">
             <h3 className="text-lg font-semibold text-text-light dark:text-text-dark mb-4">
               Lịch sử chốt hợp đồng gần đây
             </h3>
@@ -406,7 +422,7 @@ const Dashboard = () => {
             </div>
           </div>
 
-          <div className="dashboard-card-dark p-6 rounded-xl border border-border-light dark:border-border-dark bg-background-light dark:bg-surface-dark shadow-sm flex flex-col gap-6">
+          <div className="dashboard-card-dark p-6 rounded-xl border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark shadow-sm flex flex-col gap-6">
             <h3 className="text-lg font-semibold text-text-light dark:text-text-dark">
               Tiến trình KPI & Doanh số
             </h3>
@@ -518,7 +534,7 @@ const Dashboard = () => {
 
       {/* Tầng 2: Biểu đồ check-in theo giờ và Hoạt động gần đây */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="dashboard-card-dark lg:col-span-2 p-6 rounded-xl border border-border-light dark:border-border-dark bg-background-light dark:bg-surface-dark shadow-sm">
+        <div className="dashboard-card-dark lg:col-span-2 p-6 rounded-xl border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark shadow-sm">
           <div className="flex items-center gap-2 mb-6">
             <Clock className={getIconColor(Clock)} size={20} />
             <h3 className="text-lg font-semibold text-text-light dark:text-text-dark">
@@ -545,7 +561,7 @@ const Dashboard = () => {
           </div>
         </div>
 
-        <div className="dashboard-card-dark p-6 rounded-xl border border-border-light dark:border-border-dark bg-background-light dark:bg-surface-dark shadow-sm">
+        <div className="dashboard-card-dark p-6 rounded-xl border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark shadow-sm">
           <h3 className="text-lg font-semibold text-text-light dark:text-text-dark mb-4">
             Hoạt động check-in gần đây
           </h3>
@@ -593,7 +609,7 @@ const Dashboard = () => {
 
             <div className="overflow-hidden rounded-xl border border-border-light dark:border-border-dark">
               <table className="w-full text-left border-collapse">
-                <thead>
+                <thead className="app-table-header">
                   <tr className="border-b border-border-light dark:border-border-dark bg-background-light dark:bg-background-dark text-xs font-bold text-text-light dark:text-text-dark uppercase">
                     <th className="p-4">NGÀY TRONG TUẦN</th>
                     <th className="p-4">NGÀY THÁNG</th>
@@ -634,7 +650,7 @@ const Dashboard = () => {
           <div className="overflow-y-auto max-h-[450px]">
             {stats.newCustomersList.length > 0 ? (
               <table className="w-full text-left border-collapse">
-                <thead>
+                <thead className="app-table-header">
                   <tr className="border-b border-border-light dark:border-border-dark bg-background-light dark:bg-background-dark text-xs font-bold text-text-light dark:text-text-dark uppercase">
                     <th className="p-3 w-[10%]">AVATAR</th>
                     <th className="p-3 w-[30%]">HỌ TÊN</th>
@@ -713,7 +729,8 @@ const Modal = ({ title, onClose, children }) => {
       onClick={onClose}
     >
       <div 
-        className="bg-surface-light dark:bg-surface-dark border border-border-light dark:border-border-dark rounded-xl shadow-xl w-full max-w-4xl overflow-hidden animate-scale-in"
+        role="dialog" aria-modal="true" aria-label={title}
+        className="max-h-[90vh] overflow-y-auto bg-surface-light dark:bg-surface-dark border border-border-light dark:border-border-dark rounded-xl shadow-xl w-full max-w-4xl overflow-hidden animate-scale-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex justify-between items-center px-6 py-4 border-b border-border-light dark:border-border-dark bg-background-light dark:bg-background-dark">
@@ -742,19 +759,20 @@ const RevenueDetailModal = ({ stats, onClose }) => {
             {total.toLocaleString("vi-VN")} đ
           </p>
         </div>
-        <div className="overflow-hidden rounded-lg border border-border-light dark:border-border-dark">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-background-light text-xs text-text-muted-light dark:bg-background-dark dark:text-text-muted-dark">
+        <div className="overflow-x-auto rounded-lg border border-border-light dark:border-border-dark">
+          <table className="min-w-[520px] w-full text-left text-sm">
+            <thead className="app-table-header bg-background-light text-xs text-text-muted-light dark:bg-background-dark dark:text-text-muted-dark">
               <tr><th className="px-4 py-3 font-medium">Ngày</th><th className="px-4 py-3 font-medium">Ngày tháng</th><th className="px-4 py-3 text-right font-medium">Doanh thu</th></tr>
             </thead>
             <tbody className="divide-y divide-border-light dark:divide-border-dark">
-              {stats.weeklyRevenue.map((item) => (
-                <tr key={item.date}>
+              {stats.weeklyRevenue.map((item) => {
+                const isToday = item.date === vietnamDateKey();
+                return <tr key={item.date} aria-current={isToday ? 'date' : undefined} className={isToday ? 'bg-emerald-50 font-semibold dark:bg-emerald-950/40 [&>td]:font-semibold' : ''}>
                   <td className="px-4 py-3 font-medium text-text-light dark:text-text-dark">{item.dayName}</td>
-                  <td className="px-4 py-3 text-text-muted-light dark:text-text-muted-dark">{new Date(item.date).toLocaleDateString("vi-VN")}</td>
+                  <td className="px-4 py-3 text-text-muted-light dark:text-text-muted-dark">{new Date(item.date).toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}</td>
                   <td className="px-4 py-3 text-right font-semibold tabular-nums text-text-light dark:text-text-dark">{Number(item.revenue || 0).toLocaleString("vi-VN")} đ</td>
-                </tr>
-              ))}
+                </tr>;
+              })}
             </tbody>
           </table>
         </div>
@@ -768,7 +786,7 @@ const NewCustomersModal = ({ stats, onClose }) => (
     <div className="max-h-[460px] overflow-y-auto">
       {stats.newCustomersList.length ? (
         <table className="w-full text-left text-sm">
-          <thead className="sticky top-0 bg-background-light text-xs text-text-muted-light dark:bg-background-dark dark:text-text-muted-dark">
+          <thead className="app-table-header sticky top-0 bg-background-light text-xs text-text-muted-light dark:bg-background-dark dark:text-text-muted-dark">
             <tr><th className="px-3 py-3 font-medium">Hội viên</th><th className="px-3 py-3 font-medium">Liên hệ</th><th className="px-3 py-3 font-medium">Gói tập</th><th className="px-3 py-3 text-right font-medium">Giá trị</th></tr>
           </thead>
           <tbody className="divide-y divide-border-light dark:divide-border-dark">
@@ -788,324 +806,5 @@ const NewCustomersModal = ({ stats, onClose }) => (
     </div>
   </Modal>
 );
-
-// Component Popup Quản lý Task Ghi chú
-const TeamTasksModal = ({ onClose }) => {
-  const confirm = useConfirm();
-  const [tasks, setTasks] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [timeSlot, setTimeSlot] = useState("");
-  const [taskText, setTaskText] = useState("");
-
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
-
-  // Lấy thông tin user hiện tại để phân quyền UI
-  const user = JSON.parse(localStorage.getItem("gym_user") || "{}");
-  const isAdminOrAccountant = user.role === "admin" || user.role === "accountant";
-  const isCrossTeamManager = user.role === "manager";
-  const isManager = ["manager", "sm", "pm", "om"].includes(user.role);
-
-  // Xác định đội của user đăng nhập
-  const userTeam = (() => {
-    if (user.role === "sm" || user.role === "sale") return "sale";
-    if (user.role === "pm" || user.role === "pt") return "pt";
-    if (user.role === "om" || user.role === "reception") return "reception";
-    return "";
-  })();
-
-  // Tài khoản có phạm vi toàn chi nhánh chọn đội; quản lý bộ phận khóa theo đội của mình.
-  const canSwitchTeam = isAdminOrAccountant || isCrossTeamManager;
-  const [activeTab, setActiveTab] = useState(canSwitchTeam ? "sale" : userTeam);
-
-  const isTaskExpired = (t) => {
-    if (t.isCompleted) return false;
-
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const day = String(now.getDate()).padStart(2, '0');
-    const todayStr = `${year}-${month}-${day}`;
-
-    // Nếu không phải ngày hôm nay -> quá hạn
-    if (t.date !== todayStr) return true;
-
-    // Nếu là ngày hôm nay -> quy đổi và so sánh
-    const getShiftMinutes = (slot) => {
-      if (!slot) return Infinity;
-      const match = slot.match(/(\d+)(?::(\d+))?/);
-      if (match) {
-        let hour = parseInt(match[1], 10);
-        const minute = match[2] ? parseInt(match[2], 10) : 0;
-        if (hour < 5) {
-          hour += 24;
-        }
-        return hour * 60 + minute;
-      }
-      return Infinity;
-    };
-
-    const currentHour = now.getHours();
-    const currentMinute = now.getMinutes();
-    let currentHourShift = currentHour;
-    if (currentHourShift < 5) {
-      currentHourShift += 24;
-    }
-    const currentTotalMinutes = currentHourShift * 60 + currentMinute;
-    const taskTotalMinutes = getShiftMinutes(t.timeSlot);
-
-    const diff = taskTotalMinutes - currentTotalMinutes;
-    return diff < -5; // Quá giờ bắt đầu trên 5 phút
-  };
-
-  const loadTasks = useCallback(async () => {
-    setLoading(true);
-    try {
-      // Admin/Kế toán lọc theo activeTab, Manager/Staff lọc theo đội của họ
-      const res = await teamTaskService.getAllToday({ team: activeTab });
-      if (res && res.success) {
-        setTasks(res.data || []);
-      }
-    } catch {
-      toast.error("Lỗi lấy danh sách ghi chú");
-    } finally {
-      setLoading(false);
-    }
-  }, [activeTab]);
-
-  useEffect(() => {
-    loadTasks();
-  }, [loadTasks]);
-
-  const handleAddTask = async (e) => {
-    e.preventDefault();
-    if (!timeSlot.trim() || !taskText.trim()) {
-      toast.error("Vui lòng nhập đủ Khung giờ & Việc cần làm");
-      return;
-    }
-    try {
-      const targetTeam = canSwitchTeam ? activeTab : userTeam;
-      const res = await teamTaskService.create({ 
-        timeSlot, 
-        task: taskText,
-        team: targetTeam
-      });
-      if (res && res.success) {
-        toast.success("Thêm đầu việc thành công");
-        setTimeSlot("");
-        setTaskText("");
-        loadTasks();
-      }
-    } catch (err) {
-      toast.error(err.message);
-    }
-  };
-
-  const handleToggleComplete = async (task) => {
-    try {
-      const res = await teamTaskService.update(task._id, { isCompleted: !task.isCompleted });
-      if (res && res.success) {
-        loadTasks();
-      }
-    } catch (e) {
-      toast.error(e.message || "Lỗi cập nhật trạng thái");
-    }
-  };
-
-  const handleDeleteTask = async (id) => {
-    const isConfirmed = await confirm({
-      title: "Xóa công việc",
-      message: "Bạn có chắc chắn muốn xóa đầu việc này?",
-      type: "danger"
-    });
-    if (isConfirmed) {
-      try {
-        const res = await teamTaskService.delete(id);
-        if (res && res.success) {
-          toast.success("Đã xóa đầu việc thành công");
-          loadTasks();
-        }
-      } catch (e) {
-        toast.error(e.message || "Lỗi xóa đầu việc");
-      }
-    }
-  };
-
-  const canEditOrDelete = canSwitchTeam || (isManager && activeTab === userTeam);
-  const canComplete = canSwitchTeam || (activeTab === userTeam);
-
-  return (
-    <div 
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-fade-in"
-      onClick={onClose}
-    >
-      <div 
-        className="bg-surface-light dark:bg-surface-dark border border-border-light dark:border-border-dark rounded-xl shadow-xl w-full max-w-2xl overflow-hidden animate-scale-in"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex justify-between items-center px-6 py-4 border-b border-border-light dark:border-border-dark bg-background-light dark:bg-background-dark">
-          <h3 className="text-lg font-semibold text-text-light dark:text-text-dark tracking-tight">Ghi chú ca trực hôm nay</h3>
-          <button onClick={onClose} className="p-1 rounded-lg hover:bg-border-light dark:hover:bg-border-dark transition-colors text-subtle-light dark:text-subtle-dark cursor-pointer">
-            <X size={20} />
-          </button>
-        </div>
-        
-        <div className="p-6 space-y-6">
-          {/* Hệ thống Tabs phân nhóm theo đội cho các role có phạm vi toàn chi nhánh */}
-          {canSwitchTeam && (
-            <div className="flex border-b border-border-light dark:border-border-dark -mt-2">
-              {[
-                { id: "sale", label: "Đội Sale" },
-                { id: "pt", label: "Đội PT" },
-                { id: "reception", label: "Đội Lễ tân" }
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  className={`flex-1 py-2 text-sm font-bold border-b-2 transition-all cursor-pointer ${
-                    activeTab === tab.id
-                      ? "border-primary text-primary"
-                      : "border-transparent text-subtle-light dark:text-subtle-dark hover:text-text-light dark:hover:text-text-dark"
-                  }`}
-                  onClick={() => setActiveTab(tab.id)}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Form thêm nhanh đầu việc (Ẩn đối với nhân viên thường) */}
-          {(canSwitchTeam || isManager) && (
-            <form onSubmit={handleAddTask} className="flex flex-col gap-3 bg-background-light dark:bg-background-dark p-4 rounded-xl border border-border-light dark:border-border-dark">
-              <div className="flex flex-col sm:flex-row gap-3">
-                <div className="w-full sm:w-1/3">
-                  <input
-                    type="text"
-                    className="w-full h-10 px-3 rounded-lg border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark text-sm focus:outline-none focus:ring-1 focus:ring-primary text-text-light dark:text-text-dark placeholder:text-subtle-light dark:placeholder:text-subtle-dark"
-                    placeholder="Khung giờ"
-                    value={timeSlot}
-                    onChange={(e) => setTimeSlot(e.target.value)}
-                  />
-                </div>
-                <div className="flex-1">
-                  <input
-                    type="text"
-                    className="w-full h-10 px-3 rounded-lg border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark text-sm focus:outline-none focus:ring-1 focus:ring-primary text-text-light dark:text-text-dark placeholder:text-subtle-light dark:placeholder:text-subtle-dark"
-                    placeholder="Nội dung công việc cần làm..."
-                    value={taskText}
-                    onChange={(e) => setTaskText(e.target.value)}
-                  />
-                </div>
-              </div>
-              
-              <div className="flex justify-end items-center mt-1">
-                <button 
-                  type="submit" 
-                  className="h-10 px-4 bg-primary text-text-light font-bold rounded-xl hover:bg-primary/90 transition-all flex items-center gap-1.5 justify-center text-xs md:text-sm shrink-0 shadow-sm"
-                >
-                  <Plus size={18} /> Thêm Việc
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* Danh sách các công việc */}
-          <div className="overflow-y-auto max-h-[300px] space-y-3">
-            {loading ? (
-              <p className="text-center py-6 text-gray-400">Đang tải...</p>
-            ) : tasks.length > 0 ? (
-              tasks.map((t) => {
-                const expired = isTaskExpired(t);
-                return (
-                  <div 
-                    key={t._id}
-                    className={`flex items-center justify-between p-3.5 border rounded-xl transition-all ${
-                      t.isCompleted 
-                        ? "bg-background-light/70 border-border-light dark:bg-surface-dark/40 dark:border-border-dark" 
-                        : expired
-                          ? "bg-red-500/10 border-red-500/20 dark:bg-red-950/20 dark:border-red-900/30"
-                          : "bg-surface-light border-border-light dark:bg-surface-dark dark:border-border-dark shadow-sm"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 flex-1 min-w-0">
-                      {t.isCompleted ? (
-                        <button 
-                          disabled={true}
-                          className="shrink-0 text-green-500 cursor-not-allowed"
-                        >
-                          <CheckCircle2 size={24} style={{ fill: "#22c55e33" }} />
-                        </button>
-                      ) : expired ? (
-                        <button 
-                          disabled={true}
-                          className="shrink-0 text-red-500 cursor-not-allowed"
-                          title="Đã quá hạn thực hiện (trên 5 phút) và bị khóa"
-                        >
-                          <AlertCircle size={24} />
-                        </button>
-                      ) : canComplete ? (
-                        <button 
-                          onClick={() => handleToggleComplete(t)}
-                          className="shrink-0 text-gray-300 hover:text-gray-400 transition-colors"
-                        >
-                          <CheckCircle2 size={24} style={{ fill: "transparent" }} />
-                        </button>
-                      ) : (
-                        <button 
-                          disabled={true}
-                          className="shrink-0 text-gray-200 cursor-not-allowed"
-                        >
-                          <CheckCircle2 size={24} style={{ fill: "transparent" }} />
-                        </button>
-                      )}
-                      <div className="min-w-0">
-                        <span className={`inline-block text-[11px] font-semibold px-2 py-0.5 rounded mr-2 ${expired && !t.isCompleted ? "bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-400" : "bg-orange-100 text-orange-700 dark:bg-orange-950/50 dark:text-orange-400"}`}>
-                          {t.timeSlot}
-                        </span>
-                        <p className={`inline-block text-sm font-medium truncate align-middle ${t.isCompleted ? "line-through text-gray-400 dark:text-gray-600" : expired ? "text-red-600/90 dark:text-red-400 font-semibold" : "text-gray-800 dark:text-gray-200"}`}>
-                          {t.task}
-                        </p>
-                      </div>
-                    </div>
-                    
-                    <div className="flex items-center gap-2 shrink-0">
-                      {t.isCompleted ? (
-                        <span className="text-xs text-green-600 font-bold bg-green-50 px-2 py-1 rounded border border-green-200">Đã xong</span>
-                      ) : expired ? (
-                        <span className="text-xs text-red-600 font-bold bg-red-50 px-2 py-1 rounded border border-red-200">Quá hạn</span>
-                      ) : null}
-
-                      {canEditOrDelete && !t.isCompleted && !expired && (
-                        <button 
-                          onClick={() => handleDeleteTask(t._id)}
-                          className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
-            ) : (
-              <div className="text-center py-8 text-gray-400">
-                <ClipboardList className="mx-auto mb-2 opacity-30" size={40} />
-                <p className="text-sm">Chưa có ghi chú đầu việc nào cho ca trực của đội này.</p>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
 
 export default Dashboard;

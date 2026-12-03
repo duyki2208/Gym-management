@@ -1,3 +1,10 @@
+const { ensureDailyTeamTasks } = require('../services/dailyTeamTaskService');
+const { staffKpi } = require("../services/staffKpiService");
+const { isTaskOverdue } = require("../services/teamTaskLifecycle");
+const { loadStockNotifications } = require('../services/notificationFeedService');
+const { canReceiveStock } = require('../services/notificationPolicyService');
+const { loadExpiringContracts } = require('../services/notificationPolicyService');
+const { loadTeamKpi } = require('../services/teamKpiService');
 const Customer = require("../models/Customer");
 const CheckIn = require("../models/CheckIn");
 const Invoice = require("../models/Invoice");
@@ -11,14 +18,17 @@ const {
   startOfDay, endOfDay, subDays, startOfWeek, endOfWeek, startOfMonth, endOfMonth
 } = require("date-fns");
 const { PERMISSIONS, userHasPermission } = require("../middleware/permissions");
-const { getVisibleTeams } = require("../services/teamTaskAccessService");
+const { pagination } = require("../utils/queryLimits");
+const { visibilityQuery } = require("../services/teamTaskAccessService");
 
 const defaultModels = {
+  Product: require("../models/Product"),
   Customer,
   CheckIn,
   Invoice,
   Setting,
   TeamTask,
+  DailyTaskTemplate: require("../models/DailyTaskTemplate"),
   Transaction,
   KPITarget,
   CustomerPackage,
@@ -34,15 +44,9 @@ const resolveDashboardView = ({ role, canReadAllReports }) => {
   return "operations";
 };
 
-const buildDashboardTaskQuery = ({ date, role }) => {
-  const visibleTeams = getVisibleTeams(role);
-  if (visibleTeams.length === 0) return null;
-  return {
-    date,
-    isCompleted: false,
-    team: { $in: visibleTeams },
-  };
-};
+const buildDashboardTaskQuery = ({ date, user }) => ({
+  ...visibilityQuery(user), date: { $lte: date }, isCompleted: false, closedAt: null, deletedAt: null,
+});
 
 const buildWeeklyRevenue = (weekStart, revenueByDate = []) => {
   const dayNames = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật"];
@@ -121,11 +125,13 @@ const getStats = async (req, res) => {
     const targetRevenue = setting.targetRevenue || 100000000;
 
     // Lấy toàn bộ công việc chưa hoàn thành hôm nay để phân tích
-    const taskQuery = buildDashboardTaskQuery({ date: todayStr, role });
+    await ensureDailyTeamTasks({ models: getDashboardModels(req), user: req.user, now: today });
+    const taskQuery = buildDashboardTaskQuery({ date: todayStr, user: req.user });
     const todayTasks = taskQuery
       ? await TeamTask.find(taskQuery).lean()
       : [];
     const pendingTasksCount = todayTasks.length;
+    const overdueTasksCount = todayTasks.filter(task => isTaskOverdue(task)).length;
     
     // Quy đổi giờ bắt đầu theo mốc 5h sáng chuẩn ca trực
     const getStartTime = (timeSlot) => {
@@ -156,6 +162,7 @@ const getStats = async (req, res) => {
     let minTaskMinutes = Infinity;
 
     todayTasks.forEach(task => {
+      if (task.date !== todayStr) return;
       const taskTime = getStartTime(task.timeSlot);
       if (taskTime) {
         const taskTotalMinutes = taskTime.hour * 60 + taskTime.minute;
@@ -170,7 +177,17 @@ const getStats = async (req, res) => {
       }
     });
 
+    const teamKpi = ['sm', 'pm'].includes(role) && await userHasPermission(req, PERMISSIONS.KPI_READ_ALL)
+      ? await loadTeamKpi({ models: getDashboardModels(req), role, now: today }) : null;
+    const expiringAttention = await userHasPermission(req, PERMISSIONS.CUSTOMER_READ)
+      ? await loadExpiringContracts({ models: getDashboardModels(req), user: req.user, now: today, days: 14 }) : [];
+    const stockAttention = canReceiveStock(role) && await userHasPermission(req, PERMISSIONS.INVENTORY_READ)
+      ? await loadStockNotifications({ ...getDashboardModels(req), now: today }) : [];
     const commonData = {
+      stockAttention,
+      overdueTasksCount,
+      teamKpi,
+      contractAttention: expiringAttention.map(pkg => ({ id: String(pkg._id), customerId: pkg.customer._id, name: pkg.customer.name, code: pkg.customer.code, packageName: pkg.packageName, kind: pkg.kind, daysLeft: pkg.daysLeft, remainingSessions: pkg.remainingSessions })),
       pendingTasksCount,
       upcomingTask: upcomingTask ? {
         _id: upcomingTask._id,
@@ -240,11 +257,14 @@ const getStats = async (req, res) => {
             activeClients: activeClientsCount,
             newClients: newClientsCount,
             retentionRate,
+            ...(await staffKpi({ models: getDashboardModels(req), staffId: userId, role: "pt", month: currentMonth, year: currentYear })),
           },
           recentActivities: recentWorkouts.map(w => ({
             id: w._id,
             customerName: w.customer?.name || w.ptName,
-            time: w.date ? new Date(w.date).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }) : "--:--",
+            time: w.date,
+            customerId: w.customer?._id,
+            customerCode: w.customer?.code,
             type: "workout",
             note: w.note || "Dạy buổi tập"
           }))
@@ -254,61 +274,8 @@ const getStats = async (req, res) => {
 
     if (dashboardView === "sale") {
       // === 💰 DASHBOARD SALE (Xem chỉ số doanh số & hợp đồng) ===
-      const [customTarget, packagesSoldBySale, actualNewContracts, actualRenewContracts] = await Promise.all([
-        KPITarget.findOne({ staff: userId, month: currentMonth, year: currentYear }),
-        CustomerPackage.find({
-          assignedStaff: userId,
-          createdAt: { $gte: thisMonthStart, $lte: thisMonthEnd },
-        }).select("_id"),
-        CustomerPackage.countDocuments({
-          assignedStaff: userId,
-          contractType: "new",
-          createdAt: { $gte: thisMonthStart, $lte: thisMonthEnd },
-        }),
-        CustomerPackage.countDocuments({
-          assignedStaff: userId,
-          contractType: "renew",
-          createdAt: { $gte: thisMonthStart, $lte: thisMonthEnd },
-        }),
-      ]);
+      const saleKpi = await staffKpi({ models: getDashboardModels(req), staffId: userId, role: "sale", month: currentMonth, year: currentYear });
 
-      const packageIds = packagesSoldBySale.map((p) => p._id);
-
-      // Doanh thu thực tế do Sale mang lại
-      const revenueAgg = await Transaction.aggregate([
-        {
-          $match: {
-            status: "success",
-            $or: [
-              { staff: userId },
-              { customerPackage: { $in: packageIds } },
-            ],
-            createdAt: { $gte: thisMonthStart, $lte: thisMonthEnd },
-          },
-        },
-        {
-          $group: {
-            _id: null,
-            totalRevenue: { $sum: "$amount" },
-          },
-        },
-      ]);
-
-      const actualRevenue = revenueAgg[0]?.totalRevenue || 0;
-
-      const revenueTarget = customTarget?.saleRevenueTarget !== undefined
-        ? customTarget.saleRevenueTarget
-        : setting.saleMonthlyRevenueTarget || 100000000;
-
-      const newContractTarget = customTarget?.saleNewContractTarget !== undefined
-        ? customTarget.saleNewContractTarget
-        : setting.saleMonthlyContractTarget || 20;
-
-      const renewTarget = customTarget?.saleRenewTarget !== undefined
-        ? customTarget.saleRenewTarget
-        : setting.saleMonthlyRenewTarget || 15;
-
-      // Lấy 5 hợp đồng gần nhất do Sale này chốt
       const recentContracts = await CustomerPackage.find({ assignedStaff: userId })
         .populate("customer", "name code phone")
         .sort({ createdAt: -1 })
@@ -320,27 +287,14 @@ const getStats = async (req, res) => {
         data: {
           ...commonData,
           isSale: true,
-          saleStats: {
-            revenue: {
-              target: revenueTarget,
-              achieved: actualRevenue,
-              percentage: revenueTarget > 0 ? Math.round((actualRevenue / revenueTarget) * 100) : 0,
-            },
-            newContracts: {
-              target: newContractTarget,
-              achieved: actualNewContracts,
-              percentage: newContractTarget > 0 ? Math.round((actualNewContracts / newContractTarget) * 100) : 0,
-            },
-            renewContracts: {
-              target: renewTarget,
-              achieved: actualRenewContracts,
-              percentage: renewTarget > 0 ? Math.round((actualRenewContracts / renewTarget) * 100) : 0,
-            },
-          },
+          saleStats: saleKpi,
           recentActivities: recentContracts.map(c => ({
             id: c._id,
             customerName: c.customer?.name || "N/A",
-            time: c.createdAt ? new Date(c.createdAt).toLocaleDateString("vi-VN") : "--/--",
+            time: c.createdAt,
+            customerId: c.customer?._id,
+            customerCode: c.customer?.code,
+            contractId: c._id,
             type: "sale",
             note: `${c.packageName} - ${c.contractType === 'new' ? 'HĐ mới' : 'Gia hạn'}`
           }))
@@ -548,19 +502,19 @@ const getStats = async (req, res) => {
             },
           },
         },
-        { $group: { _id: "$packageName", revenue: { $sum: "$amount" } } },
+        { $group: { _id: "$packageName", revenue: { $sum: "$amount" }, transactionCount: { $sum: 1 } } },
         { $sort: { revenue: -1 } },
-        { $limit: 6 },
       ]),
 
       Customer.find()
-        .select("name packageType createdAt")
+        .select("name code packageType createdAt")
         .sort({ createdAt: -1 })
         .limit(5)
         .lean(),
 
       Transaction.find({ status: "success" })
-        .select("customerName amount type createdAt")
+        .select("customer customerPackage customerName amount type createdAt")
+        .populate("customer", "code")
         .sort({ createdAt: -1 })
         .limit(5)
         .lean(),
@@ -650,6 +604,8 @@ const getStats = async (req, res) => {
       ...latestCheckIns.map((item) => ({
         id: item._id,
         customerName: item.customerName,
+        customerId: item.customerId,
+        customerCode: item.customerCode,
         time: item.time,
         type: "checkin",
         note: "Check-in thành công",
@@ -657,6 +613,8 @@ const getStats = async (req, res) => {
       ...latestRegisteredCustomers.map((item) => ({
         id: item._id,
         customerName: item.name,
+        customerId: item._id,
+        customerCode: item.code,
         time: item.createdAt,
         type: "registration",
         note: item.packageType ? `Đăng ký ${item.packageType}` : "Đăng ký hội viên mới",
@@ -664,6 +622,10 @@ const getStats = async (req, res) => {
       ...latestTransactions.map((item) => ({
         id: item._id,
         customerName: item.customerName || "Khách lẻ",
+        customerId: item.customer?._id || item.customer,
+        customerCode: item.customer?.code,
+        amount: item.amount,
+        paymentType: item.type,
         time: item.createdAt,
         type: "payment",
         note: `Thanh toán ${new Intl.NumberFormat("vi-VN").format(Number(item.amount || 0))}đ`,
@@ -739,6 +701,7 @@ const getStats = async (req, res) => {
       count,
     }));
 
+    const absencePagination = pagination(req.query, 20);
     res.json({
       success: true,
       data: {
@@ -754,11 +717,17 @@ const getStats = async (req, res) => {
         expiringContracts7Days: expiringContractsCount,
         paymentAttentionCount: paymentAttention.count,
         paymentAttentionValue: paymentAttention.totalOutstanding,
-        longAbsentMembers,
+        longAbsentMembers: req.query?.detail === 'long-absent'
+          ? longAbsentMembersAll.slice(absencePagination.skip, absencePagination.skip + absencePagination.limit)
+          : longAbsentMembers,
+        ...(req.query?.detail === 'long-absent' ? { longAbsentPagination: {
+          page: absencePagination.page, totalPages: Math.max(1, Math.ceil(longAbsentMembersAll.length / absencePagination.limit)),
+        } } : {}),
         longAbsentCount: longAbsentMembersAll.length,
         revenueByPackage: revenueByPackage.map((item) => ({
           packageName: item._id,
           revenue: item.revenue,
+          transactionCount: item.transactionCount,
         })),
         peakHours: peakHours,
         recentActivities,

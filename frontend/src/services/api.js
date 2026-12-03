@@ -56,7 +56,12 @@ api.interceptors.request.use(
 
 // --- RESPONSE INTERCEPTOR ---
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (['post', 'put', 'patch', 'delete'].includes(response.config?.method?.toLowerCase())) {
+      window.dispatchEvent(new Event('app-data-changed'));
+    }
+    return response;
+  },
   async (error) => {
     const originalRequest = error.config;
     const code = error.response?.data?.code;
